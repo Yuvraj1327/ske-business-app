@@ -77,12 +77,14 @@ class PicklistMutationController extends AsyncNotifier<void> {
     String status, {
     double? chequeAmount,
     String? salesmanId,
+    double? lat,
+    double? lng,
+    int? accuracy,
   }) async {
     state = const AsyncLoading();
     try {
-      await ref
-          .read(picklistRepositoryProvider)
-          .confirmItem(itemId, status, chequeAmount: chequeAmount, salesmanId: salesmanId);
+      await ref.read(picklistRepositoryProvider).confirmItem(itemId, status,
+          chequeAmount: chequeAmount, salesmanId: salesmanId, lat: lat, lng: lng, accuracy: accuracy);
       ref.invalidate(picklistDetailProvider(picklistId));
       ref.invalidate(picklistsListProvider);
       // Every confirm re-syncs the Settlement Sheet's Cash / Online / Credit

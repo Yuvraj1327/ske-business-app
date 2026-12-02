@@ -44,3 +44,29 @@ class ImportJobListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+# ---------------------------------------------------------------------------
+# Generic item-level picklist import (Customer / Product / Qty / Rate columns)
+# ---------------------------------------------------------------------------
+class GenericImportColumn(BaseModel):
+    index: int
+    label: str
+
+
+class GenericImportMapping(BaseModel):
+    code: int = 0        # customer column
+    product: int = 1
+    qty: int = 2
+    rate: int = -1       # -1 = no rate column: the product's default price is used
+    by: str = "code"     # match customers by 'code' or 'name'
+
+
+class GenericImportPreview(BaseModel):
+    sheets: list[str]
+    sheet: str
+    has_header: bool
+    columns: list[GenericImportColumn]
+    preview_rows: list[list[str]]
+    total_rows: int
+    mapping: GenericImportMapping

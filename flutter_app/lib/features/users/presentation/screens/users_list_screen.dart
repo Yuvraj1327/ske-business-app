@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../../core/auth/auth_state.dart';
+import '../../../../core/widgets/form_dialog.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
@@ -111,7 +113,7 @@ class _UsersListScreenState extends ConsumerState<UsersListScreen> {
                           return ListTile(
                             title: Text(user.fullName, overflow: TextOverflow.ellipsis),
                             subtitle: Text(
-                              '${Formatters.roleLabel(user.roleName)}${user.phone != null ? ' · ${user.phone}' : ''}',
+                              '${user.roleName == 'pending' ? 'Waiting for a role · tap edit to assign' : Formatters.roleLabel(user.roleName)}${user.phone != null ? ' · ${user.phone}' : ''}',
                               overflow: TextOverflow.ellipsis,
                             ),
                             trailing: Row(
@@ -124,7 +126,28 @@ class _UsersListScreenState extends ConsumerState<UsersListScreen> {
                                 const SizedBox(width: 8),
                                 IconButton(
                                   icon: const Icon(Icons.edit_outlined, size: 20),
+                                  tooltip: 'Edit / set role',
                                   onPressed: () => showUserFormDialog(context, existingUser: user),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.key_outlined, size: 20),
+                                  tooltip: 'Set a new password',
+                                  onPressed: () => showFormDialog(
+                                    context,
+                                    title: 'New password for ${user.fullName}',
+                                    intro: 'Share the new password with them. They can change it themselves in Settings.',
+                                    submitLabel: 'Set password',
+                                    fields: const [FieldSpec(key: 'pw', label: 'New password', kind: FieldKind.password, required: true)],
+                                    onSubmit: (v) async {
+                                      if ('${v['pw']}'.length < 6) return 'At least 6 characters.';
+                                      try {
+                                        await ref.read(apiClientProvider).post('/users/${user.id}/reset-password', data: {'new_password': v['pw']});
+                                        return null;
+                                      } catch (e) {
+                                        return e is Failure ? e.message : e.toString();
+                                      }
+                                    },
+                                  ),
                                 ),
                                 IconButton(
                                   icon: Icon(

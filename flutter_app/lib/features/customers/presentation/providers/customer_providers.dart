@@ -15,13 +15,16 @@ class CustomersFilter extends Equatable {
   final String search;
   final int page;
 
-  const CustomersFilter({this.search = '', this.page = 1});
+  /// all | outstanding | credit
+  final String view;
 
-  CustomersFilter copyWith({String? search, int? page}) =>
-      CustomersFilter(search: search ?? this.search, page: page ?? this.page);
+  const CustomersFilter({this.search = '', this.page = 1, this.view = 'all'});
+
+  CustomersFilter copyWith({String? search, int? page, String? view}) =>
+      CustomersFilter(search: search ?? this.search, page: page ?? this.page, view: view ?? this.view);
 
   @override
-  List<Object?> get props => [search, page];
+  List<Object?> get props => [search, page, view];
 }
 
 final customersFilterProvider = StateProvider.autoDispose<CustomersFilter>((ref) => const CustomersFilter());
@@ -29,11 +32,20 @@ final customersFilterProvider = StateProvider.autoDispose<CustomersFilter>((ref)
 final customersListProvider = FutureProvider.autoDispose<Page<Customer>>((ref) {
   final filter = ref.watch(customersFilterProvider);
   final repo = ref.watch(customerRepositoryProvider);
-  return repo.listCustomers(page: filter.page, search: filter.search);
+  return repo.listCustomers(
+    page: filter.page,
+    search: filter.search,
+    outstandingOnly: filter.view == 'outstanding',
+    creditOnly: filter.view == 'credit',
+  );
 });
 
 final customerDetailProvider = FutureProvider.autoDispose.family<Customer, String>((ref, id) {
   return ref.watch(customerRepositoryProvider).getCustomer(id);
+});
+
+final customerMonthlySalesProvider = FutureProvider.autoDispose.family<List<Map<String, dynamic>>, String>((ref, id) {
+  return ref.watch(customerRepositoryProvider).salesByMonth(id);
 });
 
 final customerOutstandingProvider = FutureProvider.autoDispose.family<CustomerOutstanding, String>((ref, id) {
@@ -56,10 +68,11 @@ class CustomerMutationController extends AsyncNotifier<void> {
     String? email,
     String? address,
     String? gstNumber,
+    Map<String, dynamic>? extra,
   }) async {
     state = const AsyncLoading();
     try {
-      await _repo.createCustomer(name: name, phone: phone, email: email, address: address, gstNumber: gstNumber);
+      await _repo.createCustomer(name: name, phone: phone, email: email, address: address, gstNumber: gstNumber, extra: extra);
       ref.invalidate(customersListProvider);
       state = const AsyncData(null);
       return true;
@@ -80,6 +93,7 @@ class CustomerMutationController extends AsyncNotifier<void> {
     String? address,
     String? gstNumber,
     bool? isActive,
+    Map<String, dynamic>? extra,
   }) async {
     state = const AsyncLoading();
     try {
@@ -91,6 +105,7 @@ class CustomerMutationController extends AsyncNotifier<void> {
         address: address,
         gstNumber: gstNumber,
         isActive: isActive,
+        extra: extra,
       );
       ref.invalidate(customersListProvider);
       ref.invalidate(customerDetailProvider(id));

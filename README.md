@@ -308,3 +308,61 @@ Remember to set production values for `CORS_ORIGINS` (backend) and
 `API_BASE_URL` / `SUPABASE_URL` / `SUPABASE_ANON_KEY` (Flutter `.env`) before
 building for production — none of the example values in `.env.example` are
 usable as-is.
+
+---
+
+## 10. Reference-project feature release (migrations 012 and 013)
+
+This release adds the features of the client's "SKE Ledger" reference project to the existing
+Flutter + FastAPI + Supabase app. Nothing was replaced: every module follows the existing
+model → repository → service → router layering, money maths stays on the server in `Decimal`, and the
+Flutter screens use the existing theme and widgets. The same Flutter code serves the Android app and the
+Admin Website.
+
+### Deploy order (important)
+
+1. Run `database/migrations/012_reference_features_schema.sql` and `013_reference_roles_permissions.sql`
+   in the Supabase SQL editor (both are additive and safe to re-run). **Do this before deploying the new backend.**
+2. Deploy the backend (`reportlab` was added to `requirements.txt` for PDFs).
+3. Build/deploy Flutter (new packages: `qr_flutter`, `mobile_scanner`, `geolocator`, `url_launcher`).
+4. In **Settings → Business details** enter the UPI / bank details used on receipts and the payment QR.
+
+### What was added
+
+| Area | Where |
+|---|---|
+| Manager role; self sign-up → "Waiting for access" → admin assigns a role (first account ever = admin); forgot / change / admin-set password | `auth`, `users`, Settings |
+| Collection approval (salesman payments wait for a manager); pay against specific bills / oldest first | Payments |
+| Cheque register: in hand → deposited → cleared / bounced (bounce reverses the ledger, optional bank charge) | Cheques |
+| Customer master: code, route, outlet type, credit limit + warning, credit/cash flag, opening balance, filters, bulk Excel import + template | Customers, Excel Import |
+| Delivery stages: assigned → dispatched → delivered → submitted → settled, hold & carry to next day, undo | Picklists |
+| Handover reconciliation, stock shortage, agent shortage account & recoveries, cash count by notes/coins | Picklist detail, Delivery agents |
+| Bill QR labels (PDF) + camera scan to mark delivered, GPS stamp per delivery, opt-in live agent location | Picklists, Delivery agents |
+| Picklist import v2 (route / delivery date / credit note columns, agent auto-detect, dispatch later) and item-level import with column mapping | Excel Import |
+| Bank & cash book, contra / charges / interest, statement upload with auto-match, reconciliation | Bank & Ledger |
+| Purchases: suppliers, bills, payments, supplier ledger | Purchases |
+| Staff, attendance-based salary, commission, advances with recovery, monthly fixed expenses auto-posted | Staff & Salary |
+| Outlet sales and Credit-by-salesman reports; dashboard approval banner, cash position, 7-day chart, deductions, deliveries | Reports, Dashboard |
+| Receipt / invoice PDFs, WhatsApp balance messages, "scan to pay" UPI QR, Excel backup | Payments, Customers, Sales, Settings |
+| Activity log (every important action) | Activity log (admin) |
+
+New permission keys: `payments.approve`, `audit.view`, `settings.manage`, `bank.manage`, `purchases.manage`,
+`payroll.manage`, `picklists.settle`, `agents.track`, `backup.export`. The `manager` role gets everything except
+user/role management, settings, audit log and backup; `pending` has no permissions.
+
+### Behaviour changes to be aware of
+
+* A salesman's recorded payment now starts as **awaiting approval** and counts only after a manager approves it.
+* A salesman only sees (and records payments for) their own customers on the dashboard, payments and returns lists.
+* A picklist imported with "Dispatch now" (default) behaves exactly as before; turn it off to use the new
+  Assigned → Dispatch step. Picklists that existed before the migration are treated as already dispatched.
+* Money is still posted when each delivery is confirmed (SKE's model); Settle records the handover and shortage.
+
+### Tests
+
+```bash
+cd backend && pytest                      # 142 tests, no database needed
+# real-database tests (empties the database: use a disposable one with migrations 001-013 applied)
+TEST_DATABASE_URL=postgresql+asyncpg://postgres@127.0.0.1:5432/skeval \
+  pytest app/tests/test_reference_features_db.py app/tests/test_reference_api_pg.py
+```

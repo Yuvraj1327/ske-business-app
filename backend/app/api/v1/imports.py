@@ -1,5 +1,6 @@
 import uuid
 
+from fastapi import Response
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +20,11 @@ async def upload_import_file(
     entity_type: str = Form(...),
     file: UploadFile = File(...),
     delivery_agent_id: uuid.UUID | None = Form(default=None),
+    dispatch_now: bool = Form(default=True),
+    mapping: str | None = Form(default=None, description="JSON column mapping for picklists_generic"),
+    sheet: str | None = Form(default=None),
+    has_header: bool = Form(default=True),
+    picklist_name: str | None = Form(default=None),
     db: AsyncSession = Depends(get_db),
     current_user: CurrentUser = Depends(require_permission("imports.manage")),
 ) -> ImportJobResponse:
@@ -33,13 +39,70 @@ async def upload_import_file(
     """
     file_bytes = await file.read()
     service = ImportService(db)
+    if entity_type == "picklists":
+        # Resolve now (also validates) so the background task gets the agent.
+        delivery_agent_id = await service.resolve_picklist_agent(file_bytes, delivery_agent_id)
     job = await service.start_import(
         entity_type, file.filename or "upload.xlsx", file_bytes, current_user.id, delivery_agent_id
     )
 
-    background_tasks.add_task(process_import_job, job.id, file_bytes, delivery_agent_id)
+    options = None
+    if entity_type == "picklists_generic":
+        import json
+
+        from app.core.exceptions import ValidationError
+        from app.schemas.import_job import GenericImportMapping
+
+        try:
+            parsed = GenericImportMapping(**json.loads(mapping or "{}"))
+        except Exception as exc:
+            raise ValidationError(f"Invalid column mapping: {exc}", field="mapping")
+        options = {"mapping": parsed.model_dump(), "sheet": sheet, "has_header": has_header, "name": picklist_name}
+
+    background_tasks.add_task(process_import_job, job.id, file_bytes, delivery_agent_id, dispatch_now, options)
 
     return job
+
+
+@router.post("/picklist-preview")
+async def preview_generic_picklist_file(
+    file: UploadFile = File(...),
+    sheet: str | None = Form(default=None),
+    _: CurrentUser = Depends(require_permission("imports.manage")),
+):
+    """Reads an item-level Excel file (Customer / Product / Qty / Rate
+    columns) and suggests the column mapping. Nothing is saved."""
+    from app.schemas.import_job import GenericImportPreview
+    from app.services.import_service import preview_generic_picklist
+
+    return GenericImportPreview.model_validate(preview_generic_picklist(await file.read(), sheet))
+
+
+@router.get("/template/customers")
+async def customer_import_template(
+    _: CurrentUser = Depends(require_permission("imports.manage")),
+) -> Response:
+    """Downloadable .xlsx with the columns the customer import understands."""
+    import io
+
+    from openpyxl import Workbook
+
+    from app.services.import_service import CUSTOMER_TEMPLATE_HEADERS
+    from app.utils.xlsx_export import XLSX_MEDIA_TYPE
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Customers"
+    ws.append(CUSTOMER_TEMPLATE_HEADERS)
+    ws.append(["C-101", "Sri Lakshmi Stores", "9876543210", "Kukatpally", "Route A", "Kirana", "Main Road", "", 50000, "", "Yes", 12000])
+    ws.append(["", "Balaji Supermarket", "9123456780", "Ameerpet", "Route B", "Supermarket", "", "", 100000, "", "Yes", 0])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return Response(
+        content=buf.getvalue(),
+        media_type=XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": 'attachment; filename="customer-master-template.xlsx"'},
+    )
 
 
 @router.get("", response_model=ImportJobListResponse)

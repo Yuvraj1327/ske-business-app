@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.permissions import require_permission
 from app.core.security import CurrentUser
 from app.db.session import get_db
-from app.schemas.payment import ChequeStatusUpdateRequest, PaymentCreateRequest, PaymentListResponse, PaymentResponse
+from app.schemas.payment import PaymentRejectRequest, ChequeStatusUpdateRequest, PaymentCreateRequest, PaymentListResponse, PaymentResponse
 from app.services.payment_service import PaymentService
 from app.utils.pagination import PaginationParams, pagination_params
 
@@ -31,10 +31,10 @@ async def list_payments(
     status: str | None = Query(default=None),
     pagination: PaginationParams = Depends(pagination_params),
     db: AsyncSession = Depends(get_db),
-    _: CurrentUser = Depends(require_permission("payments.create")),
+    current_user: CurrentUser = Depends(require_permission("payments.create")),
 ) -> PaymentListResponse:
     service = PaymentService(db)
-    items, total = await service.list_payments(pagination, customer_id, sale_id, payment_method, status)
+    items, total = await service.list_payments(pagination, customer_id, sale_id, payment_method, status, current_user)
     return PaymentListResponse(
         items=items,
         total=total,
@@ -53,3 +53,31 @@ async def update_cheque_status(
 ) -> PaymentResponse:
     service = PaymentService(db)
     return await service.update_cheque_status(payment_id, payload.status, current_user)
+
+
+@router.get("/pending-approval/count")
+async def pending_approval_count(
+    db: AsyncSession = Depends(get_db),
+    _: CurrentUser = Depends(require_permission("payments.approve")),
+) -> dict:
+    """Number of salesman collections waiting for approval (dashboard banner)."""
+    return {"count": await PaymentService(db).pending_approval_count()}
+
+
+@router.post("/{payment_id}/approve", response_model=PaymentResponse)
+async def approve_payment(
+    payment_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUser = Depends(require_permission("payments.approve")),
+) -> PaymentResponse:
+    return await PaymentService(db).approve_payment(payment_id, current_user)
+
+
+@router.post("/{payment_id}/reject", response_model=PaymentResponse)
+async def reject_payment(
+    payment_id: uuid.UUID,
+    payload: PaymentRejectRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUser = Depends(require_permission("payments.approve")),
+) -> PaymentResponse:
+    return await PaymentService(db).reject_payment(payment_id, payload.note, current_user)

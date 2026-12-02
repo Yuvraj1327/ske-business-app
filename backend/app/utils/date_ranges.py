@@ -8,13 +8,13 @@ from datetime import date, timedelta
 
 from app.core.exceptions import ValidationError
 
-VALID_RANGE_KEYS = {"today", "week", "month", "custom"}
+VALID_RANGE_KEYS = {"today", "week", "month", "lastm", "all", "custom"}
 
 
 def resolve_range(range_key: str, custom_from: date | None, custom_to: date | None) -> tuple[date, date]:
     if range_key not in VALID_RANGE_KEYS:
         raise ValidationError(
-            f"Invalid range '{range_key}'. Use one of: today, week, month, custom.", field="range"
+            f"Invalid range '{range_key}'. Use one of: today, week, month, lastm, all, custom.", field="range"
         )
 
     today = date.today()
@@ -30,6 +30,11 @@ def resolve_range(range_key: str, custom_from: date | None, custom_to: date | No
     if range_key == "month":
         start = today.replace(day=1)
         return start, today
+    if range_key == "lastm":
+        end = today.replace(day=1) - timedelta(days=1)
+        return end.replace(day=1), end
+    if range_key == "all":
+        return date(2000, 1, 1), today
 
     # custom
     if custom_from is None or custom_to is None:

@@ -53,6 +53,12 @@ void main() {
       'Excel Import',
       'Picklists',
       'Settlements',
+      'Cheques',
+      'Bank & Ledger',
+      'Purchases',
+      'Staff & Salary',
+      'Delivery agents',
+      'Activity log',
       'Users',
       'Roles & Permissions',
     ]) {
@@ -76,7 +82,9 @@ void main() {
     // Roles & Permissions (last item) is off-screen before scrolling at this height.
     expect(tester.getTopLeft(rolesFinder).dy, greaterThan(500), reason: 'last item should start below the short viewport');
 
-    await tester.drag(scrollable, const Offset(0, -600));
+    // Drag far past the end (the scroll view clamps), so the test doesn't
+    // depend on how many destinations the sidebar has.
+    await tester.drag(scrollable, const Offset(0, -3000));
     await tester.pump();
 
     final logoAfter = tester.getTopLeft(logoFinder);

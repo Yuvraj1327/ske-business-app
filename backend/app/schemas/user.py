@@ -56,3 +56,7 @@ class UserListResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
+class PasswordResetRequest(BaseModel):
+    new_password: str = Field(min_length=6, max_length=128)

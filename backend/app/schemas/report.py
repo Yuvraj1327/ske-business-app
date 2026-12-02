@@ -116,3 +116,55 @@ class TransactionReportResponse(BaseModel):
     total_in: str
     total_out: str
     net: str
+
+
+# --------------------------------------------------------------------------
+# Reference-feature reports: outlet sales and credit by salesman
+# --------------------------------------------------------------------------
+class OutletSalesRow(BaseModel):
+    customer_id: str
+    code: str | None
+    name: str
+    category: str | None
+    route: str | None
+    salesman_id: str | None
+    salesman_name: str | None
+    bills: int
+    gross: str            # sum of invoice subtotals
+    deductions: str       # returns + discounts
+    net: str              # what the customer was actually charged
+    collected: str        # cleared payments received in the range
+    outstanding: str      # right now (not range-bound)
+    last_bill: date | None
+    share_pct: float      # this outlet's share of the filtered net sales
+
+
+class OutletSalesReport(BaseModel):
+    range_start: date
+    range_end: date
+    outlets: int
+    active_outlets: int
+    total_net: str
+    total_collected: str
+    total_outstanding: str
+    rows: list[OutletSalesRow]
+    routes: list[str]
+    categories: list[str]
+
+
+class CreditBySalesmanRow(BaseModel):
+    salesman_id: str | None
+    salesman_name: str
+    credit_entries: int
+    given: str       # invoiced value
+    received: str    # paid against those invoices
+    open: str        # still to collect
+    customers: int
+    customer_outstanding: str  # customers' total outstanding incl. opening balances
+
+
+class CreditBySalesmanReport(BaseModel):
+    rows: list[CreditBySalesmanRow]
+    total_given: str
+    total_received: str
+    total_open: str

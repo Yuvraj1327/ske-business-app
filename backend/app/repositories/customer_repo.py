@@ -42,11 +42,25 @@ class CustomerRepository:
         search: str | None,
         assigned_salesman_id: uuid.UUID | None,
         is_active: bool | None,
+        credit_only: bool = False,
+        only_ids: list[uuid.UUID] | None = None,
     ) -> Select:
         stmt = select(Customer)
+        if credit_only:
+            stmt = stmt.where(Customer.is_credit.is_(True))
+        if only_ids is not None:
+            stmt = stmt.where(Customer.id.in_(only_ids))
         if search:
             like = f"%{search.strip()}%"
-            stmt = stmt.where(or_(Customer.name.ilike(like), Customer.phone.ilike(like)))
+            stmt = stmt.where(
+                or_(
+                    Customer.name.ilike(like),
+                    Customer.phone.ilike(like),
+                    Customer.external_code.ilike(like),
+                    Customer.route.ilike(like),
+                    Customer.category.ilike(like),
+                )
+            )
         if assigned_salesman_id:
             stmt = stmt.where(Customer.assigned_salesman_id == assigned_salesman_id)
         if is_active is not None:
@@ -59,8 +73,10 @@ class CustomerRepository:
         search: str | None = None,
         assigned_salesman_id: uuid.UUID | None = None,
         is_active: bool | None = None,
+        credit_only: bool = False,
+        only_ids: list[uuid.UUID] | None = None,
     ):
-        stmt = self._base_query(search, assigned_salesman_id, is_active)
+        stmt = self._base_query(search, assigned_salesman_id, is_active, credit_only, only_ids)
         return await paginate(self.db, stmt, pagination)
 
     async def create(self, customer: Customer) -> Customer:

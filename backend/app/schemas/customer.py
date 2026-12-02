@@ -1,7 +1,10 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from app.schemas.common import money_str
 
 
 class CustomerCreateRequest(BaseModel):
@@ -17,6 +20,11 @@ class CustomerCreateRequest(BaseModel):
     # customer, and vice versa.
     external_code: str | None = Field(default=None, max_length=50)
     assigned_salesman_id: uuid.UUID | None = None
+    route: str | None = Field(default=None, max_length=100)
+    category: str | None = Field(default=None, max_length=100)
+    credit_limit: Decimal | None = Field(default=None, ge=0)
+    is_credit: bool | None = None
+    opening_balance: Decimal | None = Field(default=None, ge=0)
 
     @field_validator("name")
     @classmethod
@@ -36,6 +44,11 @@ class CustomerUpdateRequest(BaseModel):
     external_code: str | None = Field(default=None, max_length=50)
     assigned_salesman_id: uuid.UUID | None = None
     is_active: bool | None = None
+    route: str | None = Field(default=None, max_length=100)
+    category: str | None = Field(default=None, max_length=100)
+    credit_limit: Decimal | None = Field(default=None, ge=0)
+    is_credit: bool | None = None
+    opening_balance: Decimal | None = Field(default=None, ge=0)
 
 
 class CustomerResponse(BaseModel):
@@ -50,6 +63,13 @@ class CustomerResponse(BaseModel):
     external_code: str | None = None
     assigned_salesman_id: uuid.UUID | None
     assigned_salesman_name: str | None = None
+    route: str | None = None
+    category: str | None = None
+    credit_limit: str = "0.00"
+    is_credit: bool = True
+    opening_balance: str = "0.00"
+    outstanding: str | None = None
+    over_credit_limit: bool = False
     is_active: bool
     created_at: datetime
 
@@ -65,6 +85,11 @@ class CustomerResponse(BaseModel):
             external_code=customer.external_code,
             assigned_salesman_id=customer.assigned_salesman_id,
             assigned_salesman_name=None,
+            route=customer.route,
+            category=customer.category,
+            credit_limit=money_str(customer.credit_limit),
+            is_credit=customer.is_credit,
+            opening_balance=money_str(customer.opening_balance),
             is_active=customer.is_active,
             created_at=customer.created_at,
         )
@@ -88,7 +113,7 @@ class CustomerOutstandingResponse(BaseModel):
 
 class LedgerEntry(BaseModel):
     entry_date: datetime
-    entry_type: str  # 'sale' | 'payment' | 'return'
+    entry_type: str  # 'opening' | 'sale' | 'payment' | 'return'
     reference_id: uuid.UUID
     reference_label: str
     debit: str   # increases outstanding (sales)

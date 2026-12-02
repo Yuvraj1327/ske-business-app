@@ -87,7 +87,7 @@ async def update_expense(
 async def void_expense(
     expense_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
-    _: CurrentUser = Depends(require_permission("expenses.manage")),
+    current_user: CurrentUser = Depends(require_permission("expenses.manage")),
 ) -> ExpenseResponse:
     service = ExpenseService(db)
-    return await service.void_expense(expense_id)
+    return await service.void_expense(expense_id, current_user)

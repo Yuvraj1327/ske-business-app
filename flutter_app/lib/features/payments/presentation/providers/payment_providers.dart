@@ -18,9 +18,9 @@ class PaymentsFilter extends Equatable {
 
   const PaymentsFilter({this.customerId, this.status, this.page = 1});
 
-  PaymentsFilter copyWith({String? customerId, String? status, int? page}) => PaymentsFilter(
+  PaymentsFilter copyWith({String? customerId, String? status, bool clearStatus = false, int? page}) => PaymentsFilter(
         customerId: customerId ?? this.customerId,
-        status: status ?? this.status,
+        status: clearStatus ? null : (status ?? this.status),
         page: page ?? this.page,
       );
 
@@ -59,6 +59,8 @@ class PaymentMutationController extends AsyncNotifier<void> {
     String? chequeNumber,
     DateTime? chequeDate,
     String? bankName,
+    List<Map<String, dynamic>>? bills,
+    bool autoAllocate = false,
   }) async {
     state = const AsyncLoading();
     try {
@@ -71,6 +73,8 @@ class PaymentMutationController extends AsyncNotifier<void> {
             chequeNumber: chequeNumber,
             chequeDate: chequeDate,
             bankName: bankName,
+            bills: bills,
+            autoAllocate: autoAllocate,
           );
       ref.invalidate(paymentsListProvider);
       ref.invalidate(pendingChequesProvider);
@@ -82,6 +86,29 @@ class PaymentMutationController extends AsyncNotifier<void> {
     } catch (e) {
       state = AsyncError(Failure.unknown(e.toString()), StackTrace.current);
       return null;
+    }
+  }
+
+  Future<bool> approve(String paymentId) => _simple(() => ref.read(paymentRepositoryProvider).approve(paymentId));
+
+  Future<bool> reject(String paymentId, {String? note}) =>
+      _simple(() => ref.read(paymentRepositoryProvider).reject(paymentId, note: note));
+
+  Future<bool> _simple(Future<dynamic> Function() action) async {
+    state = const AsyncLoading();
+    try {
+      await action();
+      ref.invalidate(paymentsListProvider);
+      ref.invalidate(pendingChequesProvider);
+      ref.invalidate(pendingApprovalCountProvider);
+      state = const AsyncData(null);
+      return true;
+    } on Failure catch (f) {
+      state = AsyncError(f, StackTrace.current);
+      return false;
+    } catch (e) {
+      state = AsyncError(Failure.unknown(e.toString()), StackTrace.current);
+      return false;
     }
   }
 
@@ -102,6 +129,11 @@ class PaymentMutationController extends AsyncNotifier<void> {
     }
   }
 }
+
+/// Number of salesman collections waiting for approval (approvers only).
+final pendingApprovalCountProvider = FutureProvider.autoDispose<int>((ref) {
+  return ref.watch(paymentRepositoryProvider).pendingApprovalCount();
+});
 
 final paymentMutationControllerProvider = AsyncNotifierProvider<PaymentMutationController, void>(
   PaymentMutationController.new,

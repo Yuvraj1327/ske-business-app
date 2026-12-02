@@ -3,6 +3,7 @@ from datetime import date
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import log_action
 from app.core.exceptions import BusinessRuleError, NotFoundError, ValidationError
 from app.core.security import CurrentUser
 from app.models.expense import Expense, ExpenseCategory
@@ -84,6 +85,7 @@ class ExpenseService:
                 self.db.add(transaction)
                 await self.db.flush()
 
+            log_action(self.db, current_user, "expense.create", f"Expense added: {category.name} · Rs {money_str(payload.amount)}", "expense", expense.id)
             await self.db.commit()
         except Exception:
             await self.db.rollback()
@@ -114,7 +116,7 @@ class ExpenseService:
         await self.db.commit()
         return ExpenseResponse.from_model(expense)
 
-    async def void_expense(self, expense_id: uuid.UUID) -> ExpenseResponse:
+    async def void_expense(self, expense_id: uuid.UUID, actor: CurrentUser | None = None) -> ExpenseResponse:
         expense = await self.expenses.get_by_id(expense_id)
         if expense is None:
             raise NotFoundError("Expense not found")
@@ -127,6 +129,7 @@ class ExpenseService:
         # record any actual money-back movement as a separate transaction.
         expense.status = "voided"
         expense = await self.expenses.save(expense)
+        log_action(self.db, actor, "expense.void", f"Expense voided: Rs {money_str(expense.amount)}", "expense", expense.id)
         await self.db.commit()
         return ExpenseResponse.from_model(expense)
 

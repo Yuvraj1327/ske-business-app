@@ -26,12 +26,14 @@ _view_permission = require_any_permission("customers.view_all", "customers.view_
 async def list_customers(
     search: str | None = Query(default=None),
     is_active: bool | None = Query(default=None),
+    outstanding_only: bool = Query(default=False, description="Only customers who owe money"),
+    credit_only: bool = Query(default=False, description="Only credit customers"),
     pagination: PaginationParams = Depends(pagination_params),
     db: AsyncSession = Depends(get_db),
     current_user: CurrentUser = Depends(_view_permission),
 ) -> CustomerListResponse:
     service = CustomerService(db)
-    items, total = await service.list_customers(current_user, pagination, search, is_active)
+    items, total = await service.list_customers(current_user, pagination, search, is_active, outstanding_only, credit_only)
     return CustomerListResponse(
         items=items,
         total=total,
@@ -119,3 +121,13 @@ async def get_customer_ledger(
 ) -> CustomerLedgerResponse:
     service = CustomerService(db)
     return await service.get_ledger(customer_id, current_user)
+
+
+@router.get("/{customer_id}/sales-by-month")
+async def customer_sales_by_month(
+    customer_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: CurrentUser = Depends(_view_permission),
+) -> list[dict]:
+    """Sales to this outlet over the last 6 months (customer detail panel)."""
+    return await CustomerService(db).sales_by_month(customer_id, current_user)

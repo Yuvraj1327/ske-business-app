@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../documents/presentation/document_actions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -123,6 +124,16 @@ class SaleDetailScreen extends ConsumerWidget {
                 Builder(
                   builder: (context) {
                     final actionButtons = [
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        label: const Text('Invoice PDF'),
+                        onPressed: () => downloadSaleReceipt(context, ref, sale.id, label: sale.invoice?.invoiceNumber.replaceAll('/', '-')),
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.chat_outlined, size: 18),
+                        label: const Text('Send balance'),
+                        onPressed: () => whatsappCustomerBalance(context, ref, sale.customerId),
+                      ),
                       if (canRecordPayment && sale.status == 'active')
                         OutlinedButton.icon(
                           icon: const Icon(Icons.payments_outlined, size: 18),

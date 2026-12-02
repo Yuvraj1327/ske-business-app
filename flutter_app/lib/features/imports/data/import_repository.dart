@@ -18,11 +18,15 @@ class ImportRepository {
     required List<int> fileBytes,
     required String fileName,
     String? deliveryAgentId,
+    bool dispatchNow = true,
+    Map<String, dynamic>? extraFields,
   }) async {
     final formData = FormData.fromMap({
       'entity_type': entityType,
       'file': MultipartFile.fromBytes(fileBytes, filename: fileName),
       if (deliveryAgentId != null) 'delivery_agent_id': deliveryAgentId,
+      'dispatch_now': dispatchNow.toString(),
+      if (extraFields != null) ...extraFields,
     });
     final response = await _apiClient.post<Map<String, dynamic>>('/imports/upload', data: formData);
     return ImportJob.fromJson(response.data!);
@@ -51,5 +55,15 @@ class ImportRepository {
   /// ImportService.delete_job docstring for the exact behavior.
   Future<void> deleteJob(String jobId) async {
     await _apiClient.delete('/imports/$jobId');
+  }
+
+  /// Reads an item-level Excel file and suggests how its columns map to
+  /// customer / product / quantity / rate. Nothing is saved.
+  Future<Map<String, dynamic>> previewItemList(List<int> bytes, String fileName, {String? sheet}) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/imports/picklist-preview',
+      data: FormData.fromMap({'file': MultipartFile.fromBytes(bytes, filename: fileName), if (sheet != null) 'sheet': sheet}),
+    );
+    return Map<String, dynamic>.from(response.data!);
   }
 }

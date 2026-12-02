@@ -1,5 +1,8 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/auth/auth_state.dart';
+import '../../../../core/utils/external_actions.dart';
+import '../../../../core/utils/file_download/export_result.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/theme/app_colors.dart';
@@ -14,6 +17,7 @@ import '../../../../core/widgets/status_badge.dart';
 import '../../../picklists/presentation/providers/picklist_providers.dart';
 import '../../domain/import_models.dart';
 import '../providers/import_providers.dart';
+import '../widgets/item_list_import_card.dart';
 
 /// Excel Import screen — currently Picklist-only (Customers/Products import
 /// options were removed from this screen per request; the backend still
@@ -30,14 +34,39 @@ class ImportsScreen extends ConsumerStatefulWidget {
 class _ImportsScreenState extends ConsumerState<ImportsScreen> {
   static const _entityType = 'picklists';
   String? _selectedDeliveryAgentId;
+  bool _dispatchNow = true;
+
+  /// Customer master import: Excel/CSV with Code, Name, Phone, Area, Route,
+  /// Type, GSTIN, Credit limit, Salesman, Credit customer, Opening balance.
+  /// Existing customers (matched by code, else name) are updated.
+  Future<void> _uploadCustomers() async {
+    final result = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx'], withData: true);
+    if (result == null || result.files.isEmpty || result.files.first.bytes == null) return;
+    final file = result.files.first;
+    final job = await ref.read(importMutationControllerProvider.notifier).uploadFile(
+          entityType: 'customers',
+          fileBytes: file.bytes!,
+          fileName: file.name,
+        );
+    if (!mounted) return;
+    if (job != null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Customer import started — see Import History for the result.')));
+    } else {
+      final state = ref.read(importMutationControllerProvider);
+      final failure = state.hasError ? state.error as Failure : Failure.unknown();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(failure.message), backgroundColor: Theme.of(context).colorScheme.error));
+    }
+  }
+
+  Future<void> _downloadCustomerTemplate() => downloadFromApi(
+        context,
+        ref.read(apiClientProvider),
+        '/imports/template/customers',
+        fileName: 'customer-master-template.xlsx',
+        mimeType: xlsxMimeType,
+      );
 
   Future<void> _pickAndUpload() async {
-    if (_selectedDeliveryAgentId == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Select a Delivery Agent before uploading a picklist.')),
-      );
-      return;
-    }
 
     final result = await FilePicker.platform.pickFiles(
       type: FileType.custom,
@@ -58,6 +87,7 @@ class _ImportsScreenState extends ConsumerState<ImportsScreen> {
           fileBytes: file.bytes!,
           fileName: file.name,
           deliveryAgentId: _selectedDeliveryAgentId,
+          dispatchNow: _dispatchNow,
         );
 
     if (!mounted) return;
@@ -181,9 +211,11 @@ class _ImportsScreenState extends ConsumerState<ImportsScreen> {
                   const Text('Delivery Picklist Import', style: AppTextStyles.heading3),
                   const SizedBox(height: 8),
                   const Text(
-                    'Accepts the delivery agent\'s picklist file exactly as exported: Picklist No / '
-                    'Delivery agent / PSR Route header, then No., Invoice Number, Customer Code, '
-                    'Customer Name, Sales man, Amount Payable columns.',
+                    'Accepts the picklist file exactly as exported: Picklist No / Delivery rep / Delivery date / '
+                    'Warehouse / PSR Route header, then Invoice Number, Customer Code, Customer Name, '
+                    'Sales Route, Delivery Route, Invoice Amount, Credit Note and Amount Payable columns. '
+                    'Customers are matched by code (or created), and the delivery rep in the file is matched '
+                    'to a delivery agent when you leave the agent unselected.',
                     style: AppTextStyles.caption,
                   ),
                   const SizedBox(height: 14),
@@ -204,7 +236,7 @@ class _ImportsScreenState extends ConsumerState<ImportsScreen> {
                           }
                           return DropdownButtonFormField<String>(
                             value: _selectedDeliveryAgentId,
-                            hint: const Text('Select the agent this picklist belongs to'),
+                            hint: const Text('Auto-detect from the file, or select an agent'),
                             items: agents.map((a) => DropdownMenuItem(value: a.id, child: Text(a.fullName))).toList(),
                             onChanged: (v) => setState(() => _selectedDeliveryAgentId = v),
                           );
@@ -212,11 +244,56 @@ class _ImportsScreenState extends ConsumerState<ImportsScreen> {
                       );
                     },
                   ),
-                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Dispatch to the agent now'),
+                    subtitle: const Text('Off: the picklist waits as "Assigned" until you dispatch it from its page.'),
+                    value: _dispatchNow,
+                    onChanged: (v) => setState(() => _dispatchNow = v),
+                  ),
+                  const SizedBox(height: 4),
                   ElevatedButton.icon(
                     icon: const Icon(Icons.upload_file, size: 18),
                     label: Text(mutationState.isLoading ? 'Uploading...' : 'Choose .xlsx File'),
                     onPressed: mutationState.isLoading ? null : _pickAndUpload,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const ItemListImportCard(),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Customer Master Import', style: AppTextStyles.heading3),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'One customer per row: Code, Name, Phone, Area, Route, Type, Address, GSTIN, Credit limit, '
+                    'Salesman, Credit customer (Yes/No) and Opening balance. Only Name is required. Existing '
+                    'customers are matched by code (or name) and updated; new ones are added.',
+                    style: AppTextStyles.caption,
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.download_outlined, size: 18),
+                        label: const Text('Download template'),
+                        onPressed: _downloadCustomerTemplate,
+                      ),
+                      ElevatedButton.icon(
+                        icon: const Icon(Icons.upload_file, size: 18),
+                        label: const Text('Import customers (.xlsx)'),
+                        onPressed: mutationState.isLoading ? null : _uploadCustomers,
+                      ),
+                    ],
                   ),
                 ],
               ),

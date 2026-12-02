@@ -70,6 +70,12 @@ const _allSidebarNavItems = [
     icon: Icons.fact_check_outlined,
     requiredPermission: Permission.settlementsViewAssigned,
   ),
+  _NavItem(path: '/cheques', label: 'Cheques', icon: Icons.edit_note_outlined, requiredPermission: Permission.paymentsManageChequeStatus),
+  _NavItem(path: '/bank', label: 'Bank & Ledger', icon: Icons.account_balance_outlined, requiredPermission: Permission.bankManage),
+  _NavItem(path: '/purchases', label: 'Purchases', icon: Icons.local_shipping_outlined, requiredPermission: Permission.purchasesManage),
+  _NavItem(path: '/payroll', label: 'Staff & Salary', icon: Icons.groups_outlined, requiredPermission: Permission.payrollManage),
+  _NavItem(path: '/agents', label: 'Delivery agents', icon: Icons.two_wheeler_outlined, requiredPermission: Permission.picklistsSettle),
+  _NavItem(path: '/audit', label: 'Activity log', icon: Icons.history_outlined, requiredPermission: Permission.auditView),
   _NavItem(path: '/users', label: 'Users', icon: Icons.people_outline, requiredPermission: Permission.usersManage),
   _NavItem(
     path: '/roles',

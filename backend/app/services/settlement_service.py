@@ -35,6 +35,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import log_action
 from app.core.exceptions import BusinessRuleError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.customer import Customer
@@ -293,6 +294,7 @@ class SettlementService:
         sheet.items = items
 
         sheet = await self.sheets.create(sheet)
+        log_action(self.db, current_user, "settlement.create", f"Settlement sheet created: {sheet.sheet_no}", "settlement", sheet.id)
         await self.db.commit()
         await self.db.refresh(sheet)
         return await self.get_sheet(sheet.id, current_user)
@@ -389,6 +391,7 @@ class SettlementService:
 
         sheet.status = new_status
         await self.sheets.save(sheet)
+        log_action(self.db, current_user, "settlement.status", f"Settlement {sheet.sheet_no} moved to {new_status}", "settlement", sheet.id)
         await self.db.commit()
         return await self.get_sheet(sheet_id, current_user)
 

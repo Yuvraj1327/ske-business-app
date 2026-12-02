@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../documents/presentation/document_actions.dart';
+import '../../../../core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -28,6 +30,42 @@ class _CustomersListScreenState extends ConsumerState<CustomersListScreen> {
     super.dispose();
   }
 
+  /// Lists everyone who owes money with a one-tap WhatsApp balance message each.
+  Future<void> _sendBalances(BuildContext context) async {
+    final owing = await ref.read(customerRepositoryProvider).listCustomers(pageSize: 100, outstandingOnly: true);
+    if (!context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text('Send balances (${owing.total})'),
+        content: SizedBox(
+          width: 440,
+          height: 420,
+          child: owing.items.isEmpty
+              ? const Center(child: Text('Nobody owes anything right now.'))
+              : ListView(
+                  children: [
+                    for (final c in owing.items)
+                      ListTile(
+                        dense: true,
+                        title: Text(c.name),
+                        subtitle: Text(c.phone ?? 'no phone saved'),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(Formatters.currency(c.outstanding ?? 0), style: const TextStyle(fontWeight: FontWeight.w600)),
+                            IconButton(icon: const Icon(Icons.chat_outlined), onPressed: () => whatsappCustomerBalance(context, ref, c.id)),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Close'))],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final customersAsync = ref.watch(customersListProvider);
@@ -44,6 +82,12 @@ class _CustomersListScreenState extends ConsumerState<CustomersListScreen> {
                 child: Text('Customers', style: AppTextStyles.heading1, overflow: TextOverflow.ellipsis),
               ),
               const SizedBox(width: 12),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.chat_outlined, size: 18),
+                label: const Text('Send balances'),
+                onPressed: () => _sendBalances(context),
+              ),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 icon: const Icon(Icons.person_add_alt_1, size: 18),
                 label: const Text('Add Customer'),
@@ -59,7 +103,19 @@ class _CustomersListScreenState extends ConsumerState<CustomersListScreen> {
               ref.read(customersFilterProvider.notifier).state = filter.copyWith(search: value, page: 1);
             },
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (key, label) in const [('all', 'All'), ('outstanding', 'With outstanding'), ('credit', 'Credit customers')])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: filter.view == key,
+                  onSelected: (_) => ref.read(customersFilterProvider.notifier).state = filter.copyWith(view: key, page: 1),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
           Expanded(
             child: customersAsync.when(
               loading: () => const LoadingView(),
@@ -81,10 +137,28 @@ class _CustomersListScreenState extends ConsumerState<CustomersListScreen> {
                           final customer = page.items[index];
                           return ListTile(
                             title: Text(customer.name, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(customer.phone ?? customer.email ?? '—', overflow: TextOverflow.ellipsis),
-                            trailing: StatusBadge(
-                              label: customer.isActive ? 'Active' : 'Inactive',
-                              color: customer.isActive ? AppColors.success : AppColors.statusCancelled,
+                            subtitle: Text(
+                              [
+                                if (customer.externalCode != null) customer.externalCode!,
+                                customer.phone ?? customer.email ?? '—',
+                                if (customer.route != null) customer.route!,
+                                if (!customer.isCredit) 'Cash customer',
+                              ].join(' · '),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            trailing: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                if ((customer.outstanding ?? 0) > 0) ...[
+                                  Text(Formatters.currency(customer.outstanding!), style: AppTextStyles.body.copyWith(color: AppColors.warning, fontWeight: FontWeight.w600)),
+                                  Text(customer.overCreditLimit ? 'over credit limit' : 'outstanding', style: AppTextStyles.caption.copyWith(color: customer.overCreditLimit ? AppColors.error : null)),
+                                ] else
+                                  StatusBadge(
+                                    label: customer.isActive ? 'Active' : 'Inactive',
+                                    color: customer.isActive ? AppColors.success : AppColors.statusCancelled,
+                                  ),
+                              ],
                             ),
                             onTap: () => context.push('/customers/${customer.id}'),
                           );

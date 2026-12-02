@@ -8,56 +8,70 @@ import '../../../../core/errors/failure.dart';
 import '../../../../core/permissions/permission.dart';
 import '../../../../core/permissions/permission_provider.dart';
 import '../../../../core/utils/formatters.dart';
-import '../../../../core/widgets/confirm_dialog.dart';
+import '../../../../core/widgets/async_view.dart';
 import '../../../../core/widgets/empty_state_view.dart';
-import '../../../../core/widgets/error_view.dart';
-import '../../../../core/widgets/loading_view.dart';
+import '../../../../core/widgets/form_dialog.dart';
 import '../../../../core/widgets/status_badge.dart';
+import '../../../documents/presentation/document_actions.dart';
 import '../../domain/payment_models.dart';
 import '../providers/payment_providers.dart';
 
 class PaymentsListScreen extends ConsumerWidget {
   const PaymentsListScreen({super.key});
 
-  Color _statusColor(String status) {
-    switch (status) {
-      case 'cleared':
-        return AppColors.success;
-      case 'pending':
-        return AppColors.warning;
-      default:
-        return AppColors.statusCancelled;
-    }
+  static const _filters = <(String?, String)>[
+    (null, 'All'),
+    ('awaiting_approval', 'Awaiting approval'),
+    ('cleared', 'Cleared'),
+    ('pending', 'Cheques pending'),
+    ('rejected', 'Rejected'),
+    ('bounced', 'Bounced'),
+  ];
+
+  Color _statusColor(String status) => switch (status) {
+        'cleared' => AppColors.success,
+        'pending' || 'awaiting_approval' => AppColors.warning,
+        'rejected' || 'bounced' => AppColors.error,
+        _ => AppColors.statusCancelled,
+      };
+
+  String _statusLabel(String status) => switch (status) {
+        'awaiting_approval' => 'Awaiting approval',
+        'pending' => 'Pending',
+        _ => Formatters.roleLabel(status),
+      };
+
+  Future<void> _approve(BuildContext context, WidgetRef ref, Payment p) async {
+    final ok = await runAction(context, () async {
+      final success = await ref.read(paymentMutationControllerProvider.notifier).approve(p.id);
+      if (!success) throw ref.read(paymentMutationControllerProvider).error as Object;
+    }, success: 'Collection approved.');
+    if (ok) ref.invalidate(paymentsListProvider);
   }
 
-  Future<void> _updateChequeStatus(BuildContext context, WidgetRef ref, Payment payment, String newStatus) async {
-    final confirmed = await showConfirmDialog(
+  Future<void> _reject(BuildContext context, WidgetRef ref, Payment p) async {
+    await showFormDialog(
       context,
-      title: newStatus == 'cleared' ? 'Mark cheque as cleared?' : 'Mark cheque as bounced?',
-      message: newStatus == 'cleared'
-          ? 'This will apply the payment toward the customer\'s outstanding balance.'
-          : 'This cheque will be cancelled and will not count toward any balance.',
-      confirmLabel: newStatus == 'cleared' ? 'Mark Cleared' : 'Mark Bounced',
-      isDestructive: newStatus != 'cleared',
+      title: 'Reject this collection?',
+      intro: '${p.customerName} · ${Formatters.currency(p.amount)}. Nothing will be applied to the customer\'s account.',
+      submitLabel: 'Reject',
+      fields: const [FieldSpec(key: 'note', label: 'Reason (optional)')],
+      onSubmit: (v) async {
+        final ok = await ref.read(paymentMutationControllerProvider.notifier).reject(p.id, note: v['note'] as String?);
+        if (ok) return null;
+        final err = ref.read(paymentMutationControllerProvider).error;
+        return err is Failure ? err.message : 'Could not reject.';
+      },
     );
-    if (!confirmed) return;
-
-    final success = await ref.read(paymentMutationControllerProvider.notifier).updateChequeStatus(payment.id, newStatus);
-    if (!context.mounted) return;
-    if (!success) {
-      final state = ref.read(paymentMutationControllerProvider);
-      final failure = state.hasError ? state.error as Failure : Failure.unknown();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(failure.message), backgroundColor: Theme.of(context).colorScheme.error),
-      );
-    }
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final paymentsAsync = ref.watch(paymentsListProvider);
     final filter = ref.watch(paymentsFilterProvider);
+    final canApprove = ref.watch(hasPermissionProvider(Permission.paymentsApprove));
     final canManageCheques = ref.watch(hasPermissionProvider(Permission.paymentsManageChequeStatus));
+    final pending = canApprove ? ref.watch(pendingApprovalCountProvider).valueOrNull ?? 0 : 0;
 
     return Padding(
       padding: const EdgeInsets.all(20),
@@ -66,10 +80,15 @@ class PaymentsListScreen extends ConsumerWidget {
         children: [
           Row(
             children: [
-              const Expanded(
-                child: Text('Payments', style: AppTextStyles.heading1, overflow: TextOverflow.ellipsis),
+              const Expanded(child: Text('Payments', style: AppTextStyles.heading1, overflow: TextOverflow.ellipsis)),
+              IconButton(
+                icon: const Icon(Icons.qr_code_2_outlined),
+                tooltip: 'Show payment QR',
+                onPressed: () => showPayQrDialog(context),
               ),
-              const SizedBox(width: 12),
+              if (canManageCheques)
+                TextButton.icon(onPressed: () => context.push('/cheques'), icon: const Icon(Icons.edit_note_outlined, size: 18), label: const Text('Cheques')),
+              const SizedBox(width: 8),
               ElevatedButton.icon(
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Record Payment'),
@@ -77,17 +96,47 @@ class PaymentsListScreen extends ConsumerWidget {
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: paymentsAsync.when(
-              loading: () => const LoadingView(),
-              error: (e, _) => ErrorView(
-                failure: e is Failure ? e : Failure.unknown(e.toString()),
-                onRetry: () => ref.invalidate(paymentsListProvider),
+          if (pending > 0) ...[
+            const SizedBox(height: 12),
+            Card(
+              color: AppColors.warning.withOpacity(0.12),
+              child: ListTile(
+                leading: const Icon(Icons.pending_actions_outlined, color: AppColors.warning),
+                title: Text('$pending collection${pending == 1 ? '' : 's'} waiting for your approval'),
+                subtitle: const Text('Approve each one once you have received the money.'),
+                trailing: TextButton(
+                  onPressed: () => ref.read(paymentsFilterProvider.notifier).state = filter.copyWith(status: 'awaiting_approval', page: 1),
+                  child: const Text('Review'),
+                ),
               ),
-              data: (page) {
+            ),
+          ],
+          const SizedBox(height: 8),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final (value, label) in _filters)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: filter.status == value,
+                      onSelected: (_) => ref.read(paymentsFilterProvider.notifier).state =
+                          value == null ? filter.copyWith(clearStatus: true, page: 1) : filter.copyWith(status: value, page: 1),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: AsyncView(
+              value: paymentsAsync,
+              onRetry: () => ref.invalidate(paymentsListProvider),
+              builder: (page) {
                 if (page.items.isEmpty) {
-                  return const EmptyStateView(message: 'No payments recorded yet.', icon: Icons.payments_outlined);
+                  return const EmptyStateView(message: 'No payments here yet.', icon: Icons.payments_outlined);
                 }
                 return Column(
                   children: [
@@ -97,33 +146,51 @@ class PaymentsListScreen extends ConsumerWidget {
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final payment = page.items[index];
-                          final isPendingCheque = payment.paymentMethod == 'cheque' && payment.status == 'pending';
-                          return ListTile(
-                            title: Text(payment.customerName, overflow: TextOverflow.ellipsis),
-                            subtitle: Text(
-                              '${payment.paymentMethod.replaceAll('_', ' ').toUpperCase()} · ${Formatters.date(payment.paymentDate)}'
-                              '${payment.chequeDetail != null ? ' · Cheque #${payment.chequeDetail!.chequeNumber}' : ''}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(Formatters.currency(payment.amount), style: AppTextStyles.body),
-                                const SizedBox(width: 8),
-                                StatusBadge(label: payment.status, color: _statusColor(payment.status)),
-                                if (isPendingCheque && canManageCheques) ...[
-                                  IconButton(
-                                    icon: const Icon(Icons.check_circle_outline, size: 20, color: AppColors.success),
-                                    tooltip: 'Mark cleared',
-                                    onPressed: () => _updateChequeStatus(context, ref, payment, 'cleared'),
+                          final awaiting = payment.status == 'awaiting_approval';
+                          return InkWell(
+                            onTap: awaiting
+                                ? null
+                                : () => showPaymentActions(context, ref, paymentId: payment.id, customerId: payment.customerId, amount: payment.amount),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(child: Text(payment.customerName, style: AppTextStyles.heading3, overflow: TextOverflow.ellipsis)),
+                                      Text(
+                                        Formatters.currency(payment.amount),
+                                        style: AppTextStyles.body.copyWith(
+                                          decoration: payment.status == 'rejected' || payment.status == 'bounced' ? TextDecoration.lineThrough : null,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      StatusBadge(label: _statusLabel(payment.status), color: _statusColor(payment.status)),
+                                    ],
                                   ),
-                                  IconButton(
-                                    icon: const Icon(Icons.cancel_outlined, size: 20, color: AppColors.error),
-                                    tooltip: 'Mark bounced',
-                                    onPressed: () => _updateChequeStatus(context, ref, payment, 'cancelled'),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    '${payment.paymentMethod.replaceAll('_', ' ').toUpperCase()} · ${Formatters.date(payment.paymentDate)}'
+                                    '${payment.chequeDetail != null ? ' · Cheque #${payment.chequeDetail!.chequeNumber}' : ''}'
+                                    '${payment.receivedByName != null ? ' · by ${payment.receivedByName}' : ''}'
+                                    '${payment.bills.isNotEmpty ? ' · ${payment.bills.map((b) => b.invoiceNumber ?? 'bill').join(', ')}' : ''}',
+                                    style: AppTextStyles.bodySecondary,
                                   ),
+                                  if (payment.approvalNote != null) Text('Note: ${payment.approvalNote}', style: AppTextStyles.caption),
+                                  if (awaiting && canApprove)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          FilledButton(onPressed: () => _approve(context, ref, payment), child: const Text('Approve')),
+                                          OutlinedButton(onPressed: () => _reject(context, ref, payment), child: const Text('Reject')),
+                                        ],
+                                      ),
+                                    ),
                                 ],
-                              ],
+                              ),
                             ),
                           );
                         },
@@ -133,28 +200,15 @@ class PaymentsListScreen extends ConsumerWidget {
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            '${page.total} payment(s) · Page ${page.page} of ${page.totalPages}',
-                            style: AppTextStyles.caption,
-                            overflow: TextOverflow.ellipsis,
-                          ),
+                          child: Text('${page.total} payment(s) · Page ${page.page} of ${page.totalPages}', style: AppTextStyles.caption, overflow: TextOverflow.ellipsis),
                         ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            IconButton(
-                              icon: const Icon(Icons.chevron_left),
-                              onPressed: page.page > 1
-                                  ? () => ref.read(paymentsFilterProvider.notifier).state = filter.copyWith(page: page.page - 1)
-                                  : null,
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.chevron_right),
-                              onPressed: page.hasNextPage
-                                  ? () => ref.read(paymentsFilterProvider.notifier).state = filter.copyWith(page: page.page + 1)
-                                  : null,
-                            ),
-                          ],
+                        IconButton(
+                          icon: const Icon(Icons.chevron_left),
+                          onPressed: page.page > 1 ? () => ref.read(paymentsFilterProvider.notifier).state = filter.copyWith(page: page.page - 1) : null,
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.chevron_right),
+                          onPressed: page.hasNextPage ? () => ref.read(paymentsFilterProvider.notifier).state = filter.copyWith(page: page.page + 1) : null,
                         ),
                       ],
                     ),

@@ -2,9 +2,10 @@ import uuid
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import log_action
 from app.core.exceptions import BusinessRuleError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.customer import Customer
@@ -27,6 +28,20 @@ class SalesReturnService:
         self.db = db
         self.returns = SalesReturnRepository(db)
         self.picklists = PicklistRepository(db)
+
+    def _restricted_sale_ids(self, current_user: CurrentUser):
+        """Which sales this user's return list is limited to (None = all):
+        a Delivery Agent -> sales on their own picklists; a salesman -> sales
+        of their own customers. Admin / manager (customers.view_all) see all."""
+        if current_user.is_picklist_agent:
+            return self.picklists.agent_sale_ids(current_user.id)
+        if current_user.is_admin or current_user.has_permission("customers.view_all"):
+            return None
+        return (
+            select(Sale.id)
+            .join(Customer, Customer.id == Sale.customer_id)
+            .where(or_(Sale.salesman_id == current_user.id, Customer.assigned_salesman_id == current_user.id))
+        )
 
     async def _check_sale_access(self, sale_id: uuid.UUID, current_user: CurrentUser) -> None:
         """A Delivery Agent may only return against sales on their own
@@ -115,6 +130,7 @@ class SalesReturnService:
             await self._reduce_pending_picklist_amount(sale.id, total_return_amount)
             await self._sync_settlement_returns(sale.id)
 
+            log_action(self.db, current_user, "return.create", f"Return recorded: Rs {money_str(total_return_amount)} ({payload.reason or 'no reason'})", "sale", sale.id)
             await self.db.commit()
         except Exception:
             await self.db.rollback()
@@ -220,7 +236,7 @@ class SalesReturnService:
         sale_id: uuid.UUID | None,
         current_user: CurrentUser,
     ):
-        agent_sale_ids = self.picklists.agent_sale_ids(current_user.id) if current_user.is_picklist_agent else None
+        agent_sale_ids = self._restricted_sale_ids(current_user)
         items, total = await self.returns.list_returns(pagination, customer_id, sale_id, agent_sale_ids)
         sales_by_id: dict[uuid.UUID, Sale] = {}
         customers_by_id: dict[uuid.UUID, Customer] = {}
@@ -248,7 +264,7 @@ class SalesReturnService:
         return matching the same filters/visibility as `list_returns`, across
         all pages, in the same order. Reads persisted rows only — nothing is
         recalculated."""
-        agent_sale_ids = self.picklists.agent_sale_ids(current_user.id) if current_user.is_picklist_agent else None
+        agent_sale_ids = self._restricted_sale_ids(current_user)
         returns: list[SalesReturn] = []
         page = 1
         while True:

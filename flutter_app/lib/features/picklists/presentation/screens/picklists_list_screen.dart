@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../../../core/auth/auth_state.dart';
+import '../widgets/agent_panel.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -30,6 +32,7 @@ class PicklistsListScreen extends ConsumerWidget {
         children: [
           const Text('Picklists', style: AppTextStyles.heading1),
           const SizedBox(height: 16),
+          if (ref.watch(currentUserProvider).valueOrNull?.roleName == 'delivery_agent') const AgentPanel(),
           Expanded(
             child: picklistsAsync.when(
               loading: () => const LoadingView(),
@@ -83,7 +86,9 @@ class PicklistsListScreen extends ConsumerWidget {
                                       spacing: 8,
                                       runSpacing: 6,
                                       children: [
+                                        _countChip(_stageLabel(picklist.stage), picklist.stage == 'settled' ? AppColors.success : (picklist.stage == 'assigned' ? AppColors.primary : AppColors.warning)),
                                         _countChip('${counts.total} deliveries', AppColors.textSecondary),
+                                        if (counts.held > 0) _countChip('${counts.held} on hold', AppColors.warning),
                                         if (counts.pending > 0) _countChip('${counts.pending} pending', AppColors.warning),
                                         if (counts.cash > 0) _countChip('${counts.cash} cash', AppColors.success),
                                         if (counts.online > 0) _countChip('${counts.online} online', AppColors.success),
@@ -140,6 +145,14 @@ class PicklistsListScreen extends ConsumerWidget {
       ),
     );
   }
+
+  String _stageLabel(String stage) => const {
+        'assigned': 'Assigned',
+        'dispatched': 'Out for delivery',
+        'delivered': 'Delivered',
+        'submitted': 'Accounts submitted',
+        'settled': 'Settled',
+      }[stage] ?? stage;
 
   Widget _countChip(String label, Color color) {
     return Container(

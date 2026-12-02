@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import BusinessRuleError, NotFoundError, ValidationError
 from app.core.security import CurrentUser
 from app.core import supabase_admin
+from app.core.audit import log_action
 from app.models.user import User
 from app.repositories.role_repo import RoleRepository
 from app.repositories.user_repo import UserRepository
@@ -37,7 +38,7 @@ class UserService:
             raise NotFoundError("User not found")
         return UserResponse.from_model(user)
 
-    async def create_user(self, payload: UserCreateRequest) -> UserResponse:
+    async def create_user(self, payload: UserCreateRequest, actor: CurrentUser | None = None) -> UserResponse:
         role = await self.roles.get_by_id(payload.role_id)
         if role is None:
             raise ValidationError("The selected role does not exist.", field="role_id")
@@ -59,6 +60,7 @@ class UserService:
                 is_active=True,
             )
             user = await self.users.create(user)
+            log_action(self.db, actor, 'user.create', f'User created: {user.full_name} ({role.name})', 'user', user.id)
             await self.db.commit()
         except Exception:
             await self.db.rollback()
@@ -68,7 +70,9 @@ class UserService:
         await self.db.refresh(user, attribute_names=["role"])
         return UserResponse.from_model(user)
 
-    async def update_user(self, user_id: uuid.UUID, payload: UserUpdateRequest) -> UserResponse:
+    async def update_user(
+        self, user_id: uuid.UUID, payload: UserUpdateRequest, actor: CurrentUser | None = None
+    ) -> UserResponse:
         user = await self.users.get_by_id(user_id)
         if user is None:
             raise NotFoundError("User not found")
@@ -85,8 +89,9 @@ class UserService:
             user.phone = payload.phone
 
         user = await self.users.save(user)
-        await self.db.commit()
         await self.db.refresh(user, attribute_names=["role"])
+        log_action(self.db, actor, 'user.update', f'User updated: {user.full_name} (role {user.role.name})', 'user', user.id)
+        await self.db.commit()
         return UserResponse.from_model(user)
 
     async def set_active_status(self, user_id: uuid.UUID, is_active: bool, current_user: CurrentUser) -> UserResponse:
@@ -103,6 +108,17 @@ class UserService:
 
         user.is_active = is_active
         user = await self.users.save(user)
+        log_action(self.db, current_user, 'user.activate' if is_active else 'user.deactivate', f"User {'activated' if is_active else 'deactivated'}: {user.full_name}", 'user', user.id)
         await self.db.commit()
         await self.db.refresh(user, attribute_names=["role"])
         return UserResponse.from_model(user)
+
+    async def reset_password(self, user_id: uuid.UUID, new_password: str, actor: CurrentUser) -> None:
+        """Admin sets a new password for a user (there is no e-mail round trip
+        for staff who may not read mail on the shop phone)."""
+        user = await self.users.get_by_id(user_id)
+        if user is None:
+            raise NotFoundError("User not found")
+        supabase_admin.update_auth_user_password(user.auth_user_id, new_password)
+        log_action(self.db, actor, "user.reset_password", f"Password reset for {user.full_name}", "user", user.id)
+        await self.db.commit()

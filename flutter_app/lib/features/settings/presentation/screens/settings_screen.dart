@@ -1,4 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../../documents/presentation/document_actions.dart';
+import '../../../../core/widgets/form_dialog.dart';
+import '../../../../core/utils/json_helpers.dart';
+import '../../../../core/utils/file_download/export_result.dart';
+import '../../../../core/utils/external_actions.dart';
+import '../../../../core/permissions/permission.dart';
+import '../../../../core/errors/failure.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../app/shell/company_logo_mark.dart';
@@ -16,6 +23,81 @@ import '../widgets/reset_data_dialog.dart';
 /// logout.
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
+
+  Future<void> _changePassword(BuildContext context, WidgetRef ref) async {
+    await showFormDialog(
+      context,
+      title: 'Change password',
+      submitLabel: 'Change password',
+      fields: const [
+        FieldSpec(key: 'current', label: 'Current password', kind: FieldKind.password, required: true),
+        FieldSpec(key: 'next', label: 'New password', kind: FieldKind.password, required: true),
+        FieldSpec(key: 'again', label: 'Repeat new password', kind: FieldKind.password, required: true),
+      ],
+      onSubmit: (v) async {
+        final next = '${v['next']}';
+        if (next.length < 6) return 'The new password must be at least 6 characters.';
+        if (next != '${v['again']}') return 'The two new passwords do not match.';
+        try {
+          await ref.read(authRepositoryProvider).changePassword(currentPassword: '${v['current']}', newPassword: next);
+          if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Password changed.')));
+          return null;
+        } on Failure catch (f) {
+          return f.message;
+        }
+      },
+    );
+  }
+
+  Future<void> _businessDetails(BuildContext context, WidgetRef ref) async {
+    final current = await ref.read(businessSettingsProvider.future).catchError((_) => <String, dynamic>{});
+    if (!context.mounted) return;
+    String v(String k) => (current[k] as String?) ?? '';
+    await showFormDialog(
+      context,
+      title: 'Business details',
+      intro: 'Shown on receipts, WhatsApp messages and the "scan to pay" QR.',
+      fields: [
+        FieldSpec(key: 'business_name', label: 'Business name', required: true, initialText: v('business_name').isEmpty ? 'Sai Krishna Enterprises' : v('business_name')),
+        FieldSpec(key: 'short_name', label: 'Short name (for messages)', initialText: v('short_name').isEmpty ? 'SK Enterprises' : v('short_name')),
+        FieldSpec(key: 'upi_id', label: 'UPI ID', initialText: v('upi_id'), hint: 'name@bank'),
+        FieldSpec(key: 'gpay_number', label: 'G Pay / PhonePe number', initialText: v('gpay_number')),
+        FieldSpec(key: 'bank_name', label: 'Bank', initialText: v('bank_name')),
+        FieldSpec(key: 'account_number', label: 'Account number', initialText: v('account_number')),
+        FieldSpec(key: 'ifsc', label: 'IFSC', initialText: v('ifsc')),
+        FieldSpec(key: 'address', label: 'Address', kind: FieldKind.multiline, initialText: v('address')),
+        FieldSpec(key: 'gstin', label: 'GSTIN', initialText: v('gstin')),
+      ],
+      onSubmit: (values) async {
+        try {
+          await ref.read(apiClientProvider).put('/settings/business', data: {for (final e in values.entries) e.key: '${e.value}'});
+          ref.invalidate(businessSettingsProvider);
+          return null;
+        } catch (e) {
+          return e is Failure ? e.message : e.toString();
+        }
+      },
+    );
+  }
+
+  Future<void> _generalSettings(BuildContext context, WidgetRef ref) async {
+    final r = await ref.read(apiClientProvider).get<Map<String, dynamic>>('/settings/general').catchError((_) => throw Failure.unknown());
+    if (!context.mounted) return;
+    await showFormDialog(
+      context,
+      title: 'Recent transactions',
+      intro: 'How many recent transactions appear in WhatsApp balance messages.',
+      fields: [FieldSpec(key: 'n', label: 'Number of transactions (1-25)', kind: FieldKind.number, required: true, allowZero: false, initialText: '${r.data!['tx_count']}')],
+      onSubmit: (v) async {
+        try {
+          await ref.read(apiClientProvider).put('/settings/general', data: {'tx_count': (int.tryParse('${v['n']}'.split('.').first) ?? 5).clamp(1, 25)});
+          return null;
+        } catch (e) {
+          return e is Failure ? e.message : e.toString();
+        }
+      },
+    );
+  }
 
   Future<void> _confirmLogout(BuildContext context, WidgetRef ref) async {
     final confirmed = await showConfirmDialog(
@@ -124,6 +206,54 @@ class SettingsScreen extends ConsumerWidget {
                 ),
               ),
             ),
+            const SizedBox(height: 16),
+            _SettingsSection(
+              title: 'Security',
+              child: ListTile(
+                leading: const Icon(Icons.lock_reset_outlined),
+                title: const Text('Change password'),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () => _changePassword(context, ref),
+              ),
+            ),
+            if (user != null && (user.isAdmin || user.hasPermission(Permission.settingsManage) || user.hasPermission(Permission.backupExport))) ...[
+              const SizedBox(height: 16),
+              _SettingsSection(
+                title: 'Business',
+                child: Column(
+                  children: [
+                    if (user.isAdmin || user.hasPermission(Permission.settingsManage)) ...[
+                      ListTile(
+                        leading: const Icon(Icons.storefront_outlined),
+                        title: const Text('Business details'),
+                        subtitle: const Text('UPI / bank details shown on receipts and the payment QR'),
+                        trailing: const Icon(Icons.chevron_right, size: 20),
+                        onTap: () => _businessDetails(context, ref),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.history_toggle_off_outlined),
+                        title: const Text('Recent transactions in messages'),
+                        subtitle: const Text('How many show in WhatsApp statements'),
+                        trailing: const Icon(Icons.chevron_right, size: 20),
+                        onTap: () => _generalSettings(context, ref),
+                      ),
+                    ],
+                    if (user.isAdmin || user.hasPermission(Permission.backupExport)) ...[
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.download_for_offline_outlined),
+                        title: const Text('Download all data (Excel)'),
+                        subtitle: const Text('Backup of customers, sales, payments, expenses, ledger and more'),
+                        trailing: const Icon(Icons.chevron_right, size: 20),
+                        onTap: () => downloadFromApi(context, ref.read(apiClientProvider), '/admin/backup',
+                            fileName: 'ske-backup-${isoDate(DateTime.now())}.xlsx', mimeType: xlsxMimeType),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             _SettingsSection(
               title: 'App',

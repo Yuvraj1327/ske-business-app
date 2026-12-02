@@ -10,10 +10,11 @@ import '../../../../core/widgets/empty_state_view.dart';
 import '../../../../core/widgets/error_view.dart';
 import '../../../../core/widgets/loading_view.dart';
 import '../providers/report_providers.dart';
+import 'outlet_reports.dart';
 
-enum _ReportKind { sales, customers, payments, outstanding, expenses, salesmen, transactions }
+enum _ReportKind { sales, customers, payments, outstanding, expenses, salesmen, transactions, outlets, credit }
 
-/// A single Reports Hub covering all 7 report types, switchable via the top
+/// A single Reports Hub covering all report types (sales, customers, payments, outstanding, expenses, salesmen, transactions, outlet sales and credit by salesman), switchable via the top
 /// selector, sharing one date-range filter (where applicable — Customer and
 /// Outstanding reports are point-in-time snapshots, so the range control is
 /// hidden for those). Every number here comes straight from the backend's
@@ -36,9 +37,11 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
     _ReportKind.expenses: 'Expenses',
     _ReportKind.salesmen: 'Salesmen',
     _ReportKind.transactions: 'Transactions',
+    _ReportKind.outlets: 'Outlet sales',
+    _ReportKind.credit: 'Credit by salesman',
   };
 
-  bool get _showsDateRange => _selected != _ReportKind.customers && _selected != _ReportKind.outstanding;
+  bool get _showsDateRange => _selected != _ReportKind.customers && _selected != _ReportKind.outstanding && _selected != _ReportKind.credit;
 
   @override
   Widget build(BuildContext context) {
@@ -70,6 +73,10 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
                 _rangeChip('Today', 'today', range),
                 _rangeChip('This Week', 'week', range),
                 _rangeChip('This Month', 'month', range),
+                if (_selected == _ReportKind.outlets) ...[
+                  _rangeChip('Last Month', 'lastm', range),
+                  _rangeChip('All Time', 'all', range),
+                ],
               ],
             ),
           ],
@@ -104,6 +111,10 @@ class _ReportsHubScreenState extends ConsumerState<ReportsHubScreen> {
         return _SalesmanReportView();
       case _ReportKind.transactions:
         return _TransactionReportView();
+      case _ReportKind.outlets:
+        return const OutletSalesView();
+      case _ReportKind.credit:
+        return const CreditBySalesmanView();
     }
   }
 }

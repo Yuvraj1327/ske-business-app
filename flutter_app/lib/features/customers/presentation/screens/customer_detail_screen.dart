@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../documents/presentation/document_actions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -64,13 +65,76 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> wit
                   ),
                   const SizedBox(width: 8),
                   IconButton(
+                    icon: const Icon(Icons.chat_outlined),
+                    tooltip: 'Send balance on WhatsApp',
+                    onPressed: () => whatsappCustomerBalance(context, ref, customer.id),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.qr_code_2_outlined),
+                    tooltip: 'Show payment QR',
+                    onPressed: () => showPayQrDialog(context, amount: customer.outstanding),
+                  ),
+                  IconButton(
                     icon: const Icon(Icons.edit_outlined),
                     onPressed: () => showCustomerFormDialog(context, existingCustomer: customer),
                   ),
                 ],
               ),
               Text(customer.phone ?? customer.email ?? '—', style: AppTextStyles.bodySecondary),
+              if (customer.externalCode != null || customer.route != null || customer.category != null || customer.creditLimit > 0 || !customer.isCredit)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      if (customer.externalCode != null) StatusBadge(label: 'Code ${customer.externalCode}', color: AppColors.primary),
+                      if (customer.category != null) StatusBadge(label: customer.category!, color: AppColors.primary),
+                      if (customer.route != null) StatusBadge(label: customer.route!, color: AppColors.primary),
+                      if (!customer.isCredit) const StatusBadge(label: 'Cash customer', color: AppColors.statusCancelled),
+                      if (customer.creditLimit > 0) StatusBadge(label: 'Credit limit ${Formatters.currency(customer.creditLimit)}', color: customer.overCreditLimit ? AppColors.error : AppColors.success),
+                      if (customer.overCreditLimit) const StatusBadge(label: 'Over credit limit', color: AppColors.error),
+                    ],
+                  ),
+                ),
               const SizedBox(height: 12),
+              Consumer(
+                builder: (context, ref, _) {
+                  final months = ref.watch(customerMonthlySalesProvider(widget.customerId)).valueOrNull;
+                  if (months == null || months.every((m) => (m['bills'] as int) == 0)) return const SizedBox.shrink();
+                  final maxV = months.fold<double>(1, (m, e) => (double.tryParse('${e['total']}') ?? 0) > m ? double.parse('${e['total']}') : m);
+                  return Card(
+                    margin: const EdgeInsets.only(top: 10, bottom: 4),
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Sales to this outlet', style: AppTextStyles.heading3),
+                          const SizedBox(height: 6),
+                          for (final m in months)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 2),
+                              child: Row(
+                                children: [
+                                  SizedBox(width: 74, child: Text('${m['label']}', style: AppTextStyles.caption)),
+                                  Expanded(
+                                    child: ClipRRect(
+                                      borderRadius: BorderRadius.circular(3),
+                                      child: LinearProgressIndicator(value: (double.tryParse('${m['total']}') ?? 0) / maxV, minHeight: 6),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  SizedBox(width: 120, child: Text('${Formatters.currency(double.tryParse('${m['total']}') ?? 0)} · ${m['bills']}', textAlign: TextAlign.right, style: AppTextStyles.caption)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               TabBar(
                 controller: _tabController,
                 isScrollable: true,

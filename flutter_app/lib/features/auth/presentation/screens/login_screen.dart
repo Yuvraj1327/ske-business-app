@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import '../../../../core/auth/auth_state.dart';
+import '../../../../core/widgets/form_dialog.dart';
 
 import '../../../../app/shell/company_logo_mark.dart';
 import '../../../../app/theme/app_text_styles.dart';
@@ -27,6 +30,27 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _forgotPassword() async {
+    await showFormDialog(
+      context,
+      title: 'Reset password',
+      intro: 'We will email you a link to choose a new password.',
+      submitLabel: 'Send reset link',
+      fields: [FieldSpec(key: 'email', label: 'Email', required: true, initialText: _emailController.text.trim())],
+      onSubmit: (v) async {
+        try {
+          await ref.read(authRepositoryProvider).sendPasswordReset('${v['email']}'.trim());
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('If that email has an account, a reset link is on its way.')));
+          }
+          return null;
+        } on Failure catch (f) {
+          return f.message;
+        }
+      },
+    );
   }
 
   Future<void> _handleSubmit() async {
@@ -109,6 +133,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         ),
                         const SizedBox(height: 28),
                         AppButton(label: 'Log In', isLoading: isLoading, onPressed: _handleSubmit),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            TextButton(onPressed: isLoading ? null : _forgotPassword, child: const Text('Forgot password?')),
+                            TextButton(onPressed: isLoading ? null : () => context.go('/signup'), child: const Text('Create account')),
+                          ],
+                        ),
                       ],
                     ),
                   ),

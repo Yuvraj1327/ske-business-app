@@ -7,7 +7,14 @@ class CustomerRepository {
 
   final ApiClient _apiClient;
 
-  Future<Page<Customer>> listCustomers({int page = 1, int pageSize = 20, String? search, bool? isActive}) async {
+  Future<Page<Customer>> listCustomers({
+    int page = 1,
+    int pageSize = 20,
+    String? search,
+    bool? isActive,
+    bool outstandingOnly = false,
+    bool creditOnly = false,
+  }) async {
     final response = await _apiClient.get<Map<String, dynamic>>(
       '/customers',
       queryParameters: {
@@ -15,6 +22,8 @@ class CustomerRepository {
         'page_size': pageSize,
         if (search != null && search.isNotEmpty) 'search': search,
         if (isActive != null) 'is_active': isActive,
+        if (outstandingOnly) 'outstanding_only': true,
+        if (creditOnly) 'credit_only': true,
       },
     );
     return Page.fromJson(response.data!, Customer.fromJson);
@@ -56,6 +65,7 @@ class CustomerRepository {
     String? gstNumber,
     String? externalCode,
     String? assignedSalesmanId,
+    Map<String, dynamic>? extra,
   }) async {
     final response = await _apiClient.post<Map<String, dynamic>>(
       '/customers',
@@ -67,6 +77,7 @@ class CustomerRepository {
         if (gstNumber != null && gstNumber.isNotEmpty) 'gst_number': gstNumber,
         if (externalCode != null && externalCode.isNotEmpty) 'external_code': externalCode,
         if (assignedSalesmanId != null) 'assigned_salesman_id': assignedSalesmanId,
+        if (extra != null) ...extra,
       },
     );
     return Customer.fromJson(response.data!);
@@ -80,6 +91,7 @@ class CustomerRepository {
     String? address,
     String? gstNumber,
     bool? isActive,
+    Map<String, dynamic>? extra,
   }) async {
     final response = await _apiClient.patch<Map<String, dynamic>>(
       '/customers/$id',
@@ -90,6 +102,7 @@ class CustomerRepository {
         if (address != null) 'address': address,
         if (gstNumber != null) 'gst_number': gstNumber,
         if (isActive != null) 'is_active': isActive,
+        if (extra != null) ...extra,
       },
     );
     return Customer.fromJson(response.data!);
@@ -103,5 +116,11 @@ class CustomerRepository {
   Future<CustomerLedger> getLedger(String id) async {
     final response = await _apiClient.get<Map<String, dynamic>>('/customers/$id/ledger');
     return CustomerLedger.fromJson(response.data!);
+  }
+
+  /// Bills and sales to this outlet for each of the last 6 months.
+  Future<List<Map<String, dynamic>>> salesByMonth(String id) async {
+    final response = await _apiClient.get<List<dynamic>>('/customers/$id/sales-by-month');
+    return response.data!.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 }

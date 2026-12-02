@@ -51,6 +51,8 @@ class DashboardDateFilterBar extends ConsumerWidget {
         chip('Today', DashboardDateRange.today),
         chip('This Week', DashboardDateRange.week),
         chip('This Month', DashboardDateRange.month),
+        chip('Last Month', DashboardDateRange.lastMonth),
+        chip('All Time', DashboardDateRange.all),
         chip('Custom', DashboardDateRange.custom),
       ],
     );

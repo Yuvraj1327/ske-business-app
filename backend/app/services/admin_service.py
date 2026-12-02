@@ -12,7 +12,9 @@ automatically at the database level.
 
 Preserved, never touched: users (including the admin account), roles,
 permissions, role_permissions, products, expense_categories, tasks,
-audit_logs — i.e. accounts, RBAC configuration, and catalog/config data.
+audit_logs, suppliers, employees, attendance, recurring_expenses,
+bank_accounts, app_settings — i.e. accounts, RBAC configuration, and
+catalog/master data.
 """
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -26,14 +28,21 @@ from app.schemas.admin import ResetDataResponse
 # to any table with an ON DELETE CASCADE foreign key to it.
 _RESET_TABLES_IN_ORDER = [
     "settlement_sheets",  # cascades -> settlement_sheet_items (FK to customers), settlement_sheet_salesmen
-    "picklists",  # cascades -> picklist_items
+    "agent_ledger",  # shortage/recovery history; FK (SET NULL) to picklists
+    "picklists",  # cascades -> picklist_items, picklist_settlements
     "sales_returns",  # cascades -> sales_return_items
     "transactions",
-    "payments",  # cascades -> cheque_details
+    "payments",  # cascades -> cheque_details, payment_allocations
     "invoices",
     "sales",  # cascades -> sale_items
     "import_jobs",  # cascades -> import_job_rows
+    "payruns",  # pay-run history references the salary expense it posted
     "expenses",
+    "supplier_payments",  # references purchases
+    "purchases",
+    "bank_entries",  # contra / charges / interest
+    "cash_counts",
+    "staff_advances",  # cascades -> advance_recoveries
     "salesman_customer_assignments",
     "customers",
     "invoice_number_sequences",

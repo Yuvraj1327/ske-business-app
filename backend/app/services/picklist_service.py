@@ -35,11 +35,13 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import log_action
 from app.core.exceptions import BusinessRuleError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.customer import Customer
 from app.models.invoice import Invoice
 from app.models.payment import Payment
+from app.models.delivery_ext import PicklistSettlement
 from app.models.picklist import Picklist
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
@@ -48,7 +50,13 @@ from app.repositories.picklist_repo import SETTLEMENT_FIELD_BY_MODE, PicklistRep
 from app.repositories.salesman_repo import SalesmanRepository
 from app.repositories.settlement_repo import SettlementRepository
 from app.schemas.common import money_str
-from app.schemas.picklist import PicklistDetailResponse, PicklistItemResponse, PicklistResponse, PicklistSummaryCounts
+from app.schemas.picklist import (
+    PicklistDetailResponse,
+    PicklistItemResponse,
+    PicklistResponse,
+    PicklistSettlementResponse,
+    PicklistSummaryCounts,
+)
 from app.services.sale_service import recompute_sale_paid_amount
 from app.utils.pagination import PaginationParams
 
@@ -188,12 +196,42 @@ class PicklistService:
 
         counts = {"pending": 0, "cash": 0, "online": 0, "credit": 0, "cheque": 0}
         totals = {"cash": Decimal("0"), "online": Decimal("0"), "credit": Decimal("0"), "cheque": Decimal("0")}
+        held = 0
         for item in picklist.items:
             counts[item.status] = counts.get(item.status, 0) + 1
+            if getattr(item, "is_held", False) and item.status == "pending":
+                held += 1
             if item.status == "cheque":
                 totals["cheque"] += item.cheque_amount
             elif item.status in totals:
                 totals[item.status] += item.amount_payable
+
+        settlement_resp = None
+        stage = getattr(picklist, "stage", "dispatched")
+        if stage == "settled":
+            row = (
+                await self.db.execute(select(PicklistSettlement).where(PicklistSettlement.picklist_id == picklist.id))
+            ).scalar_one_or_none()
+            if row is not None:
+                settler = None
+                if row.settled_by:
+                    settler = (await self.db.execute(select(User).where(User.id == row.settled_by))).scalar_one_or_none()
+                settlement_resp = PicklistSettlementResponse(
+                    expected_cash=money_str(row.expected_cash),
+                    expected_online=money_str(row.expected_online),
+                    expected_cheque=money_str(row.expected_cheque),
+                    handed_cash=money_str(row.handed_cash),
+                    handed_online=money_str(row.handed_online),
+                    handed_cheque=money_str(row.handed_cheque),
+                    upi_reference=row.upi_reference,
+                    stock_shortage=money_str(row.stock_shortage),
+                    shortage_total=money_str(row.shortage_total),
+                    assigned_to_agent=row.assigned_to_agent,
+                    denominations=row.denominations,
+                    note=row.note,
+                    settled_by_name=settler.full_name if settler else None,
+                    settled_at=row.settled_at,
+                )
 
         return PicklistResponse(
             id=picklist.id,
@@ -207,7 +245,13 @@ class PicklistService:
             credit_total=money_str(totals["credit"]),
             cheque_total=money_str(totals["cheque"]),
             created_at=picklist.created_at,
-            counts=PicklistSummaryCounts(total=len(picklist.items), **counts),
+            counts=PicklistSummaryCounts(total=len(picklist.items), held=held, **counts),
+            stage=stage,
+            delivery_date=getattr(picklist, "delivery_date", None),
+            warehouse=getattr(picklist, "warehouse", None),
+            carried_from_id=getattr(picklist, "carried_from_id", None),
+            carried_to_id=getattr(picklist, "carried_to_id", None),
+            settlement=settlement_resp,
         )
 
     async def confirm_item(
@@ -217,12 +261,21 @@ class PicklistService:
         current_user: CurrentUser,
         cheque_amount: Decimal | None = None,
         salesman_id: uuid.UUID | None = None,
+        lat: float | None = None,
+        lng: float | None = None,
+        accuracy: int | None = None,
     ) -> PicklistItemResponse:
         item = await self.picklists.get_item(item_id)
         if item is None:
             raise NotFoundError("Picklist item not found")
 
         self._check_access(item.picklist, current_user)
+
+        stage = item.picklist.stage or "dispatched"
+        if stage == "assigned":
+            raise BusinessRuleError("This picklist has not been dispatched yet. Ask the office to dispatch it first.")
+        if stage in {"delivered", "submitted", "settled"}:
+            raise BusinessRuleError(f"Deliveries on this picklist are closed (it is {stage}).")
 
         if item.status != "pending":
             raise BusinessRuleError(f"This delivery was already marked as '{item.status}' and cannot be changed.")
@@ -282,7 +335,13 @@ class PicklistService:
             item.status = status
             item.collected_by = current_user.id
             item.collected_at = datetime.utcnow()
+            item.is_held = False
+            if item.delivered_at is None:
+                item.delivered_at = item.collected_at
+                if lat is not None and lng is not None:
+                    item.delivered_lat, item.delivered_lng, item.delivered_accuracy = lat, lng, accuracy
             await self.picklists.save_item(item)
+            log_action(self.db, current_user, "picklist.confirm", f"Delivery recorded: {item.customer_name} · {item.invoice_number} · {status}", "picklist", item.picklist_id)
 
             await self._sync_settlement_totals(item.picklist.picklist_no)
             if salesman is not None:

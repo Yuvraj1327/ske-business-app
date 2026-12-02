@@ -137,27 +137,53 @@ async def _decode_supabase_jwt(token: str) -> dict:
         raise UnauthorizedError("Invalid or expired authentication token") from exc
 
 
-async def get_current_user(
-    authorization: str | None = Header(default=None),
-    db: AsyncSession = Depends(get_db),
-) -> CurrentUser:
+@dataclass
+class TokenIdentity:
+    """A verified Supabase identity that may not have an app profile (yet)."""
+
+    auth_user_id: uuid.UUID
+    email: str | None
+    full_name: str | None
+
+
+async def get_token_identity(authorization: str | None = Header(default=None)) -> TokenIdentity:
+    """Verifies the bearer JWT only — no `users` row required. Used solely by
+    self-signup (`POST /auth/register-profile`), where the caller has a valid
+    Supabase account but no profile row yet."""
+    payload = await _verified_payload(authorization)
+    return TokenIdentity(
+        auth_user_id=_subject_uuid(payload),
+        email=payload.get("email"),
+        full_name=(payload.get("user_metadata") or {}).get("full_name"),
+    )
+
+
+async def _verified_payload(authorization: str | None) -> dict:
     if not authorization or not authorization.lower().startswith("bearer "):
         logger.warning("Auth failed: missing or malformed Authorization header")
         raise UnauthorizedError("Missing or malformed Authorization header")
-
     token = authorization.split(" ", 1)[1].strip()
-    payload = await _decode_supabase_jwt(token)
+    return await _decode_supabase_jwt(token)
 
+
+def _subject_uuid(payload: dict) -> uuid.UUID:
     auth_user_id_str = payload.get("sub")
     if not auth_user_id_str:
         logger.warning("Auth failed: JWT payload has no 'sub' claim")
         raise UnauthorizedError("Token missing subject claim")
-
     try:
-        auth_user_id = uuid.UUID(auth_user_id_str)
+        return uuid.UUID(auth_user_id_str)
     except ValueError as exc:
         logger.warning(f"Auth failed: 'sub' claim '{auth_user_id_str}' is not a valid UUID")
         raise UnauthorizedError("Malformed subject claim") from exc
+
+
+async def get_current_user(
+    authorization: str | None = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> CurrentUser:
+    payload = await _verified_payload(authorization)
+    auth_user_id = _subject_uuid(payload)
 
     # Eager-load role + permissions in the same query (instead of the model's
     # default selectin chain = 3 sequential round trips on every request).

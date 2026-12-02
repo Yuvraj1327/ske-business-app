@@ -42,4 +42,15 @@ class Permission {
   // Settlement Sheet (database/migrations/004_add_settlement_sheets.sql).
   static const settlementsManage = 'settlements.manage';
   static const settlementsViewAssigned = 'settlements.view_assigned';
+
+  // Reference-project features (database/migrations/013_reference_roles_permissions.sql).
+  static const paymentsApprove = 'payments.approve';
+  static const auditView = 'audit.view';
+  static const settingsManage = 'settings.manage';
+  static const bankManage = 'bank.manage';
+  static const purchasesManage = 'purchases.manage';
+  static const payrollManage = 'payroll.manage';
+  static const picklistsSettle = 'picklists.settle';
+  static const agentsTrack = 'agents.track';
+  static const backupExport = 'backup.export';
 }

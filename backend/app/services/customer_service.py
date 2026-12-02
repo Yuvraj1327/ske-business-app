@@ -1,16 +1,19 @@
 import uuid
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import log_action
 from app.core.exceptions import ConflictError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.customer import Customer
-from app.models.payment import Payment
+from app.models.payment import Payment, PaymentAllocation
 from app.models.sale import Sale
 from app.models.sales_return import SalesReturn
 from app.repositories.customer_repo import CustomerRepository
+from app.services.balance import outstanding_map
 from app.schemas.common import money_str
 from app.schemas.customer import (
     CustomerCreateRequest,
@@ -47,14 +50,35 @@ class CustomerService:
         pagination: PaginationParams,
         search: str | None,
         is_active: bool | None,
+        outstanding_only: bool = False,
+        credit_only: bool = False,
     ):
         scoped_salesman_id = self._scope_salesman_id(current_user)
-        items, total = await self.customers.list_customers(pagination, search, scoped_salesman_id, is_active)
-        return [CustomerResponse.from_model(c) for c in items], total
+        only_ids = None
+        if outstanding_only:
+            balances = await outstanding_map(self.db)
+            only_ids = [cid for cid, v in balances.items() if v > 0]
+        items, total = await self.customers.list_customers(
+            pagination, search, scoped_salesman_id, is_active, credit_only, only_ids
+        )
+        return await self._with_balances(items), total
+
+    async def _with_balances(self, customers: list[Customer]) -> list[CustomerResponse]:
+        """Responses carrying each customer's outstanding and whether it is
+        over their credit limit (one grouped query set for the whole page)."""
+        balances = await outstanding_map(self.db, [c.id for c in customers])
+        out = []
+        for c in customers:
+            resp = CustomerResponse.from_model(c)
+            owed = balances.get(c.id, Decimal("0"))
+            resp.outstanding = money_str(owed)
+            resp.over_credit_limit = bool(c.credit_limit and c.credit_limit > 0 and owed > c.credit_limit)
+            out.append(resp)
+        return out
 
     async def get_customer(self, customer_id: uuid.UUID, current_user: CurrentUser) -> CustomerResponse:
         customer = await self._get_scoped(customer_id, current_user)
-        return CustomerResponse.from_model(customer)
+        return (await self._with_balances([customer]))[0]
 
     async def lookup_by_external_code(self, external_code: str, current_user: CurrentUser) -> CustomerResponse:
         """Settlement Sheet's "Customer Code search + autofill". Raises
@@ -117,10 +141,16 @@ class CustomerService:
             gst_number=payload.gst_number,
             external_code=payload.external_code,
             assigned_salesman_id=payload.assigned_salesman_id,
+            route=payload.route,
+            category=payload.category,
+            credit_limit=payload.credit_limit or Decimal("0"),
+            is_credit=True if payload.is_credit is None else payload.is_credit,
+            opening_balance=payload.opening_balance or Decimal("0"),
             created_by=current_user.id,
             is_active=True,
         )
         customer = await self.customers.create(customer)
+        log_action(self.db, current_user, "customer.create", f"Customer added: {customer.name}", "customer", customer.id)
         await self.db.commit()
         return CustomerResponse.from_model(customer)
 
@@ -176,24 +206,33 @@ class CustomerService:
         )
         total_returned = sum((r[0] for r in returns_result.all()), Decimal("0"))
 
-        # Unallocated (on-account) cleared payments not tied to any sale —
-        # see business rule #3 in the architecture doc: these reduce the
-        # customer's aggregate outstanding but not any specific invoice.
+        # On-account cleared payments not tied to any sale reduce the
+        # customer's aggregate outstanding but not any specific invoice. A
+        # payment split across bills (payment_allocations) is already counted
+        # in each sale's paid_amount, so only its UNALLOCATED remainder is
+        # on-account.
         unallocated_result = await self.db.execute(
             select(Payment.amount).where(
                 Payment.customer_id == customer_id, Payment.sale_id.is_(None), Payment.status == "cleared"
             )
         )
-        total_unallocated_payments = sum((r[0] for r in unallocated_result.all()), Decimal("0"))
+        allocated_result = await self.db.execute(
+            select(func.coalesce(func.sum(PaymentAllocation.amount), 0))
+            .join(Payment, Payment.id == PaymentAllocation.payment_id)
+            .where(Payment.customer_id == customer_id, Payment.status == "cleared")
+        )
+        total_allocated = Decimal(allocated_result.scalar_one())
+        total_unallocated_payments = sum((r[0] for r in unallocated_result.all()), Decimal("0")) - total_allocated
+        opening_result = await self.db.execute(select(Customer.opening_balance).where(Customer.id == customer_id))
+        opening = Decimal(opening_result.scalar_one() or 0)
 
         # total_sales is already net of returns (see above).
-        outstanding = total_sales - total_paid_via_sales - total_unallocated_payments
+        outstanding = opening + total_sales - total_paid_via_sales - total_unallocated_payments
         if outstanding < 0:
             outstanding = Decimal("0")
-
         return CustomerOutstandingResponse(
             customer_id=customer_id,
-            total_sales=money_str(total_sales + total_returned),
+            total_sales=money_str(total_sales + total_returned + opening),
             total_paid=money_str(total_paid_via_sales + total_unallocated_payments),
             total_returned=money_str(total_returned),
             outstanding=money_str(outstanding),
@@ -203,6 +242,22 @@ class CustomerService:
         await self._get_scoped(customer_id, current_user)
 
         entries: list[LedgerEntry] = []
+
+        opening_row = await self.db.execute(
+            select(Customer.opening_balance, Customer.created_at).where(Customer.id == customer_id)
+        )
+        opening_balance, opening_at = opening_row.one()
+        if opening_balance and opening_balance > 0:
+            entries.append(
+                LedgerEntry(
+                    entry_date=opening_at,
+                    entry_type="opening",
+                    reference_id=customer_id,
+                    reference_label="Opening balance",
+                    debit=money_str(opening_balance),
+                    credit=money_str(Decimal("0")),
+                )
+            )
 
         sales_result = await self.db.execute(
             select(Sale).where(Sale.customer_id == customer_id, Sale.status == "active").order_by(Sale.sale_date)
@@ -277,3 +332,25 @@ class CustomerService:
         return CustomerLedgerResponse(
             customer_id=customer_id, entries=entries, outstanding=outstanding_response.outstanding
         )
+
+    async def sales_by_month(self, customer_id: uuid.UUID, current_user: CurrentUser, months: int = 6) -> list[dict]:
+        """Bills and net sales to this outlet for each of the last `months` months."""
+        await self._get_scoped(customer_id, current_user)
+        today = date.today()
+        out = []
+        for back in range(months):
+            y, m = today.year, today.month - back
+            while m <= 0:
+                m += 12
+                y -= 1
+            start = date(y, m, 1)
+            end = date(y + (m == 12), (m % 12) + 1, 1)
+            row = (
+                await self.db.execute(
+                    select(func.count(Sale.id), func.coalesce(func.sum(Sale.total_amount), 0)).where(
+                        Sale.customer_id == customer_id, Sale.status == "active", Sale.sale_date >= start, Sale.sale_date < end
+                    )
+                )
+            ).one()
+            out.append({"month": start.strftime("%Y-%m"), "label": start.strftime("%b %Y"), "bills": row[0], "total": money_str(row[1])})
+        return out

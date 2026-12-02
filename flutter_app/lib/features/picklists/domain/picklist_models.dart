@@ -7,6 +7,7 @@ class PicklistCounts extends Equatable {
   final int online;
   final int credit;
   final int cheque;
+  final int held;
 
   const PicklistCounts({
     required this.total,
@@ -15,6 +16,7 @@ class PicklistCounts extends Equatable {
     required this.online,
     required this.credit,
     this.cheque = 0,
+    this.held = 0,
   });
 
   factory PicklistCounts.fromJson(Map<String, dynamic> json) {
@@ -25,11 +27,12 @@ class PicklistCounts extends Equatable {
       online: json['online'] as int,
       credit: json['credit'] as int,
       cheque: json['cheque'] as int? ?? 0,
+      held: json['held'] as int? ?? 0,
     );
   }
 
   @override
-  List<Object?> get props => [total, pending, cash, online, credit, cheque];
+  List<Object?> get props => [total, pending, cash, online, credit, cheque, held];
 }
 
 class Picklist extends Equatable {
@@ -48,6 +51,14 @@ class Picklist extends Equatable {
   final DateTime createdAt;
   final PicklistCounts counts;
 
+  /// assigned | dispatched | delivered | submitted | settled
+  final String stage;
+  final DateTime? deliveryDate;
+  final String? warehouse;
+  final String? carriedFromId;
+  final String? carriedToId;
+  final Map<String, dynamic>? settlement;
+
   const Picklist({
     required this.id,
     required this.picklistNo,
@@ -61,6 +72,12 @@ class Picklist extends Equatable {
     this.chequeTotal = 0,
     required this.createdAt,
     required this.counts,
+    this.stage = 'dispatched',
+    this.deliveryDate,
+    this.warehouse,
+    this.carriedFromId,
+    this.carriedToId,
+    this.settlement,
   });
 
   factory Picklist.fromJson(Map<String, dynamic> json) {
@@ -77,12 +94,18 @@ class Picklist extends Equatable {
       chequeTotal: double.parse(json['cheque_total'] as String? ?? '0'),
       createdAt: DateTime.parse(json['created_at'] as String),
       counts: PicklistCounts.fromJson(json['counts'] as Map<String, dynamic>),
+      stage: (json['stage'] as String?) ?? 'dispatched',
+      deliveryDate: json['delivery_date'] != null ? DateTime.parse(json['delivery_date'] as String) : null,
+      warehouse: json['warehouse'] as String?,
+      carriedFromId: json['carried_from_id'] as String?,
+      carriedToId: json['carried_to_id'] as String?,
+      settlement: json['settlement'] == null ? null : Map<String, dynamic>.from(json['settlement'] as Map),
     );
   }
 
   @override
   List<Object?> get props =>
-      [id, picklistNo, deliveryAgentId, deliveryAgentName, psrRoute, totalAmount, cashTotal, onlineTotal, creditTotal, chequeTotal, createdAt, counts];
+      [id, picklistNo, deliveryAgentId, deliveryAgentName, psrRoute, totalAmount, cashTotal, onlineTotal, creditTotal, chequeTotal, createdAt, counts, stage, deliveryDate, warehouse, carriedFromId, carriedToId, settlement];
 }
 
 class PicklistItem extends Equatable {
@@ -100,6 +123,14 @@ class PicklistItem extends Equatable {
   final String? creditSalesmanId; // Salesman chosen to handle a Credit row
   final String? creditSalesmanName;
   final DateTime? collectedAt;
+  final bool isHeld;
+  final bool isCarried;
+  final double invoiceAmount;
+  final double creditNote;
+  final String? salesRoute;
+  final DateTime? deliveredAt;
+  final double? deliveredLat;
+  final double? deliveredLng;
 
   const PicklistItem({
     required this.id,
@@ -116,6 +147,14 @@ class PicklistItem extends Equatable {
     this.creditSalesmanId,
     this.creditSalesmanName,
     this.collectedAt,
+    this.isHeld = false,
+    this.isCarried = false,
+    this.invoiceAmount = 0,
+    this.creditNote = 0,
+    this.salesRoute,
+    this.deliveredAt,
+    this.deliveredLat,
+    this.deliveredLng,
   });
 
   factory PicklistItem.fromJson(Map<String, dynamic> json) {
@@ -134,6 +173,14 @@ class PicklistItem extends Equatable {
       creditSalesmanId: json['credit_salesman_id'] as String?,
       creditSalesmanName: json['credit_salesman_name'] as String?,
       collectedAt: json['collected_at'] != null ? DateTime.parse(json['collected_at'] as String) : null,
+      isHeld: json['is_held'] as bool? ?? false,
+      isCarried: json['is_carried'] as bool? ?? false,
+      invoiceAmount: double.tryParse('${json['invoice_amount'] ?? 0}') ?? 0,
+      creditNote: double.tryParse('${json['credit_note'] ?? 0}') ?? 0,
+      salesRoute: json['sales_route'] as String?,
+      deliveredAt: json['delivered_at'] != null ? DateTime.parse(json['delivered_at'] as String) : null,
+      deliveredLat: (json['delivered_lat'] as num?)?.toDouble(),
+      deliveredLng: (json['delivered_lng'] as num?)?.toDouble(),
     );
   }
 
@@ -153,6 +200,14 @@ class PicklistItem extends Equatable {
         creditSalesmanId,
         creditSalesmanName,
         collectedAt,
+        isHeld,
+        isCarried,
+        invoiceAmount,
+        creditNote,
+        salesRoute,
+        deliveredAt,
+        deliveredLat,
+        deliveredLng,
       ];
 }
 
@@ -172,6 +227,12 @@ class PicklistDetail extends Picklist {
     super.chequeTotal,
     required super.createdAt,
     required super.counts,
+    super.stage,
+    super.deliveryDate,
+    super.warehouse,
+    super.carriedFromId,
+    super.carriedToId,
+    super.settlement,
     required this.items,
   });
 
@@ -190,6 +251,12 @@ class PicklistDetail extends Picklist {
       chequeTotal: base.chequeTotal,
       createdAt: base.createdAt,
       counts: base.counts,
+      stage: base.stage,
+      deliveryDate: base.deliveryDate,
+      warehouse: base.warehouse,
+      carriedFromId: base.carriedFromId,
+      carriedToId: base.carriedToId,
+      settlement: base.settlement,
       items: (json['items'] as List).map((e) => PicklistItem.fromJson(e as Map<String, dynamic>)).toList(),
     );
   }

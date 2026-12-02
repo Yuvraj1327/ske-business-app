@@ -5,7 +5,15 @@ import 'package:go_router/go_router.dart';
 import '../core/auth/auth_state.dart';
 import '../core/permissions/permission.dart';
 import '../features/auth/domain/app_user.dart';
+import '../features/agents/presentation/screens/agents_screen.dart';
+import '../features/audit/presentation/screens/audit_screen.dart';
 import '../features/auth/presentation/screens/login_screen.dart';
+import '../features/auth/presentation/screens/pending_access_screen.dart';
+import '../features/auth/presentation/screens/signup_screen.dart';
+import '../features/bank/presentation/screens/bank_screen.dart';
+import '../features/cheques/presentation/screens/cheques_screen.dart';
+import '../features/payroll/presentation/screens/payroll_screen.dart';
+import '../features/purchases/presentation/screens/purchases_screen.dart';
 import '../features/customers/presentation/screens/customer_detail_screen.dart';
 import '../features/customers/presentation/screens/customers_list_screen.dart';
 import '../features/dashboard/presentation/screens/dashboard_shell_screen.dart';
@@ -72,6 +80,13 @@ const _permissionGuardedRoutes = <String, String>{
   '/settlements': Permission.settlementsViewAssigned, // Settlement Sheet
   '/users': Permission.usersManage,
   '/roles': Permission.rolesManage,
+  // Reference-project features.
+  '/cheques': Permission.paymentsManageChequeStatus,
+  '/bank': Permission.bankManage,
+  '/purchases': Permission.purchasesManage,
+  '/payroll': Permission.payrollManage,
+  '/agents': Permission.picklistsSettle,
+  '/audit': Permission.auditView,
 };
 
 final routerProvider = Provider<GoRouter>((ref) {
@@ -83,9 +98,17 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final isLoggedIn = ref.read(authRepositoryProvider).isLoggedIn;
-      final isLoggingIn = state.matchedLocation == '/login';
+      final isLoggingIn = state.matchedLocation == '/login' || state.matchedLocation == '/signup';
 
       if (!isLoggedIn && !isLoggingIn) return '/login';
+
+      // A self-signed-up user has no role yet: park them on the waiting screen.
+      final profile = ref.read(currentUserProvider).valueOrNull;
+      if (isLoggedIn && profile != null) {
+        final pending = profile.roleName == 'pending';
+        if (pending && state.matchedLocation != '/pending') return '/pending';
+        if (!pending && state.matchedLocation == '/pending') return '/dashboard';
+      }
       if (isLoggedIn && isLoggingIn) return '/dashboard';
 
       final requiredPermission = _permissionGuardedRoutes[state.matchedLocation];
@@ -104,6 +127,8 @@ final routerProvider = Provider<GoRouter>((ref) {
     },
     routes: [
       GoRoute(path: '/login', pageBuilder: (context, state) => _instant(const LoginScreen())),
+      GoRoute(path: '/signup', pageBuilder: (context, state) => _instant(const SignupScreen())),
+      GoRoute(path: '/pending', pageBuilder: (context, state) => _instant(const PendingAccessScreen())),
 
       // All authenticated screens share the same nav shell (rail/drawer +
       // top bar). ShellRoute keeps AppShell alive across navigation instead
@@ -179,6 +204,17 @@ final routerProvider = Provider<GoRouter>((ref) {
             pageBuilder: (context, state) =>
                 _instant(SettlementDetailScreen(sheetId: state.pathParameters['id']!)),
           ),
+
+          GoRoute(path: '/cheques', pageBuilder: (context, state) => _instant(const ChequesScreen())),
+          GoRoute(path: '/bank', pageBuilder: (context, state) => _instant(const BankScreen())),
+          GoRoute(path: '/purchases', pageBuilder: (context, state) => _instant(const PurchasesScreen())),
+          GoRoute(
+            path: '/purchases/:id',
+            pageBuilder: (context, state) => _instant(SupplierDetailScreen(supplierId: state.pathParameters['id']!)),
+          ),
+          GoRoute(path: '/payroll', pageBuilder: (context, state) => _instant(const PayrollScreen())),
+          GoRoute(path: '/agents', pageBuilder: (context, state) => _instant(const AgentsScreen())),
+          GoRoute(path: '/audit', pageBuilder: (context, state) => _instant(const AuditScreen())),
 
           GoRoute(path: '/users', pageBuilder: (context, state) => _instant(const UsersListScreen())),
           GoRoute(path: '/roles', pageBuilder: (context, state) => _instant(const RolesPermissionsScreen())),

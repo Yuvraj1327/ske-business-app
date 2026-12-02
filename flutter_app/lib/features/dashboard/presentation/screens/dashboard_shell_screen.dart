@@ -18,6 +18,7 @@ import '../../../sales/presentation/providers/sale_providers.dart';
 import '../../domain/dashboard_summary.dart';
 import '../providers/dashboard_providers.dart';
 import '../widgets/dashboard_date_filter_bar.dart';
+import '../widgets/dashboard_extras.dart';
 import '../widgets/delivery_dashboard_view.dart';
 import '../widgets/payments_breakdown_sheet.dart';
 import '../widgets/quick_action_button.dart';
@@ -160,6 +161,8 @@ class _BusinessDashboardView extends ConsumerWidget {
                     DashboardDateRange.today => 'today',
                     DashboardDateRange.week => 'week',
                     DashboardDateRange.month => 'month',
+                    DashboardDateRange.lastMonth => 'lastm',
+                    DashboardDateRange.all => 'all',
                     DashboardDateRange.custom => 'custom',
                   };
                   showPaymentsBreakdownSheet(
@@ -215,6 +218,7 @@ class _BusinessDashboardView extends ConsumerWidget {
             );
           },
         ),
+        summaryAsync.maybeWhen(data: (summary) => DashboardExtras(summary: summary), orElse: () => const SizedBox.shrink()),
         const SizedBox(height: 20),
         const _RecentActivitySection(),
       ],

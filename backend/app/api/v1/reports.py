@@ -114,3 +114,77 @@ async def transaction_report(
     start, end = _resolve(range, date_from, date_to)
     service = ReportService(db)
     return await service.transaction_report(start, end)
+
+
+# ---------------------------------------------------------------------------
+# Outlet sales + credit by salesman
+# ---------------------------------------------------------------------------
+import io  # noqa: E402
+import uuid  # noqa: E402
+from datetime import date  # noqa: E402
+
+from fastapi import Response  # noqa: E402
+from openpyxl import Workbook  # noqa: E402
+from openpyxl.styles import Font  # noqa: E402
+
+from app.schemas.report import CreditBySalesmanReport, OutletSalesReport  # noqa: E402
+from app.services.report_ext_service import ReportExtService  # noqa: E402
+from app.utils.xlsx_export import XLSX_MEDIA_TYPE  # noqa: E402
+
+
+@router.get("/outlet-sales", response_model=OutletSalesReport)
+async def outlet_sales_report(
+    range: str = Query(default="month", description="today | week | month | lastm | all | custom"),
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    salesman_id: uuid.UUID | None = Query(default=None),
+    route: str | None = Query(default=None),
+    category: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    sort: str = Query(default="sales", pattern="^(sales|low|out|name)$"),
+    without_sales: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+    _: CurrentUser = Depends(require_permission("reports.view")),
+) -> OutletSalesReport:
+    return await ReportExtService(db).outlet_sales(
+        range, date_from, date_to, salesman_id, route, category, search, sort, without_sales
+    )
+
+
+@router.get("/outlet-sales/export")
+async def outlet_sales_export(
+    range: str = Query(default="month"),
+    date_from: date | None = Query(default=None, alias="from"),
+    date_to: date | None = Query(default=None, alias="to"),
+    salesman_id: uuid.UUID | None = Query(default=None),
+    route: str | None = Query(default=None),
+    category: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    sort: str = Query(default="sales", pattern="^(sales|low|out|name)$"),
+    db: AsyncSession = Depends(get_db),
+    _: CurrentUser = Depends(require_permission("reports.view")),
+) -> Response:
+    report = await ReportExtService(db).outlet_sales(range, date_from, date_to, salesman_id, route, category, search, sort)
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Outlet sales"
+    head = ["Code", "Outlet", "Type", "Route", "Salesman", "Bills", "Gross sales", "Returns & discounts", "Net sales", "Collected", "Outstanding now", "Last bill"]
+    ws.append(head)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+    for r in report.rows:
+        ws.append([r.code or "", r.name, r.category or "", r.route or "", r.salesman_name or "", r.bills,
+                   float(r.gross), float(r.deductions), float(r.net), float(r.collected), float(r.outstanding),
+                   r.last_bill.isoformat() if r.last_bill else ""])
+    buf = io.BytesIO()
+    wb.save(buf)
+    name = f"outlet-sales-{report.range_start}-to-{report.range_end}.xlsx"
+    return Response(content=buf.getvalue(), media_type=XLSX_MEDIA_TYPE, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/credit-by-salesman", response_model=CreditBySalesmanReport)
+async def credit_by_salesman_report(
+    db: AsyncSession = Depends(get_db),
+    _: CurrentUser = Depends(require_permission("reports.view")),
+) -> CreditBySalesmanReport:
+    return await ReportExtService(db).credit_by_salesman()

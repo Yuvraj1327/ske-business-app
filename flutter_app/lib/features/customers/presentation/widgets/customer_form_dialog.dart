@@ -6,6 +6,7 @@ import '../../../../core/utils/validators.dart';
 import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/app_text_field.dart';
 import '../../domain/customer_models.dart';
+import '../../../salesmen/presentation/providers/salesman_providers.dart';
 import '../providers/customer_providers.dart';
 
 Future<bool?> showCustomerFormDialog(BuildContext context, {Customer? existingCustomer}) {
@@ -31,6 +32,13 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
   late final TextEditingController _emailController;
   late final TextEditingController _addressController;
   late final TextEditingController _gstController;
+  late final TextEditingController _codeController;
+  late final TextEditingController _routeController;
+  late final TextEditingController _categoryController;
+  late final TextEditingController _limitController;
+  late final TextEditingController _openingController;
+  bool _isCredit = true;
+  String? _salesmanId;
 
   bool get _isEditing => widget.existingCustomer != null;
 
@@ -43,6 +51,13 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
     _emailController = TextEditingController(text: c?.email ?? '');
     _addressController = TextEditingController(text: c?.address ?? '');
     _gstController = TextEditingController(text: c?.gstNumber ?? '');
+    _codeController = TextEditingController(text: c?.externalCode ?? '');
+    _routeController = TextEditingController(text: c?.route ?? '');
+    _categoryController = TextEditingController(text: c?.category ?? '');
+    _limitController = TextEditingController(text: c != null && c.creditLimit > 0 ? c.creditLimit.toStringAsFixed(2) : '');
+    _openingController = TextEditingController(text: c != null && c.openingBalance > 0 ? c.openingBalance.toStringAsFixed(2) : '');
+    _isCredit = c?.isCredit ?? true;
+    _salesmanId = c?.assignedSalesmanId;
   }
 
   @override
@@ -52,6 +67,11 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
     _emailController.dispose();
     _addressController.dispose();
     _gstController.dispose();
+    _codeController.dispose();
+    _routeController.dispose();
+    _categoryController.dispose();
+    _limitController.dispose();
+    _openingController.dispose();
     super.dispose();
   }
 
@@ -59,6 +79,16 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
     if (!_formKey.currentState!.validate()) return;
 
     final controller = ref.read(customerMutationControllerProvider.notifier);
+    String? t(TextEditingController c) => c.text.trim().isEmpty ? null : c.text.trim();
+    final extra = <String, dynamic>{
+      if (t(_codeController) != null) 'external_code': t(_codeController),
+      if (t(_routeController) != null) 'route': t(_routeController),
+      if (t(_categoryController) != null) 'category': t(_categoryController),
+      'credit_limit': (double.tryParse(_limitController.text.trim()) ?? 0).toStringAsFixed(2),
+      'opening_balance': (double.tryParse(_openingController.text.trim()) ?? 0).toStringAsFixed(2),
+      'is_credit': _isCredit,
+      if (_salesmanId != null) 'assigned_salesman_id': _salesmanId,
+    };
     final success = _isEditing
         ? await controller.updateCustomer(
             id: widget.existingCustomer!.id,
@@ -67,6 +97,7 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
             email: _emailController.text.trim(),
             address: _addressController.text.trim(),
             gstNumber: _gstController.text.trim(),
+            extra: extra,
           )
         : await controller.createCustomer(
             name: _nameController.text.trim(),
@@ -74,6 +105,7 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
             email: _emailController.text.trim().isEmpty ? null : _emailController.text.trim(),
             address: _addressController.text.trim().isEmpty ? null : _addressController.text.trim(),
             gstNumber: _gstController.text.trim().isEmpty ? null : _gstController.text.trim(),
+            extra: extra,
           );
 
     if (!mounted) return;
@@ -137,6 +169,64 @@ class _CustomerFormDialogState extends ConsumerState<_CustomerFormDialog> {
                   label: 'GST Number (optional)',
                   controller: _gstController,
                   enabled: !isSubmitting,
+                ),
+                const SizedBox(height: 14),
+                AppTextField(label: 'Customer code (optional)', controller: _codeController, enabled: !isSubmitting),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(child: AppTextField(label: 'Route / area', controller: _routeController, enabled: !isSubmitting)),
+                    const SizedBox(width: 12),
+                    Expanded(child: AppTextField(label: 'Outlet type', controller: _categoryController, hintText: 'Kirana, Hotel…', enabled: !isSubmitting)),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: AppTextField(
+                        label: 'Credit limit',
+                        controller: _limitController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        enabled: !isSubmitting,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: AppTextField(
+                        label: 'Opening balance',
+                        controller: _openingController,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                        enabled: !isSubmitting,
+                      ),
+                    ),
+                  ],
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Credit customer (pays later)'),
+                  value: _isCredit,
+                  onChanged: isSubmitting ? null : (v) => setState(() => _isCredit = v),
+                ),
+                Consumer(
+                  builder: (context, ref, _) {
+                    final salesmen = ref.watch(salesmenListProvider).valueOrNull;
+                    if (salesmen == null || salesmen.isEmpty) return const SizedBox.shrink();
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Salesman', style: Theme.of(context).textTheme.labelLarge),
+                        const SizedBox(height: 6),
+                        DropdownButtonFormField<String>(
+                          value: salesmen.any((s) => s.id == _salesmanId) ? _salesmanId : null,
+                          isExpanded: true,
+                          hint: const Text('Unassigned'),
+                          items: salesmen.map((s) => DropdownMenuItem(value: s.id, child: Text(s.fullName))).toList(),
+                          onChanged: isSubmitting ? null : (v) => setState(() => _salesmanId = v),
+                        ),
+                      ],
+                    );
+                  },
                 ),
               ],
             ),

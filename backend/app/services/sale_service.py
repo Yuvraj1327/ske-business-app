@@ -5,11 +5,12 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import log_action
 from app.core.exceptions import BusinessRuleError, NotFoundError, PermissionDeniedError, ValidationError
 from app.core.security import CurrentUser
 from app.models.customer import Customer
 from app.models.invoice import Invoice
-from app.models.payment import Payment
+from app.models.payment import Payment, PaymentAllocation
 from app.models.product import Product
 from app.models.sale import Sale, SaleItem
 from app.repositories.picklist_repo import PicklistRepository
@@ -53,6 +54,14 @@ async def recompute_sale_paid_amount(db: AsyncSession, sale_id: uuid.UUID) -> No
         select(Payment.amount).where(Payment.sale_id == sale_id, Payment.status == "cleared")
     )
     paid_amount = sum((row[0] for row in paid_result.all()), Decimal("0"))
+    # Plus the part of any cleared payment that was allocated to this sale
+    # (pay-against-bills — such payments carry no payments.sale_id).
+    alloc_result = await db.execute(
+        select(PaymentAllocation.amount)
+        .join(Payment, Payment.id == PaymentAllocation.payment_id)
+        .where(PaymentAllocation.sale_id == sale_id, Payment.status == "cleared")
+    )
+    paid_amount += sum((row[0] for row in alloc_result.all()), Decimal("0"))
 
     sale.paid_amount = paid_amount
     sale.payment_status = compute_payment_status(paid_amount, sale.total_amount)
@@ -146,6 +155,7 @@ class SaleService:
             )
             self.db.add(invoice)
             await self.db.flush()
+            log_action(self.db, current_user, "sale.create", f"Sale created: {customer.name} · {invoice_number} · Rs {money_str(total_amount)}", "sale", sale.id)
             await self.db.commit()
         except Exception:
             await self.db.rollback()
@@ -269,6 +279,7 @@ class SaleService:
         # action by staff, matching the same principle used for returns.
         sale.status = "cancelled"
         await self.sales.save(sale)
+        log_action(self.db, current_user, "sale.cancel", f"Sale cancelled: Rs {money_str(sale.total_amount)}", "sale", sale.id)
         await self.db.commit()
 
         customer_result = await self.db.execute(select(Customer).where(Customer.id == sale.customer_id))

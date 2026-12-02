@@ -16,6 +16,8 @@ class PaymentRepository {
     String? chequeNumber,
     DateTime? chequeDate,
     String? bankName,
+    List<Map<String, dynamic>>? bills,
+    bool autoAllocate = false,
   }) async {
     final response = await _apiClient.post<Map<String, dynamic>>(
       '/payments',
@@ -28,6 +30,8 @@ class PaymentRepository {
         if (chequeNumber != null) 'cheque_number': chequeNumber,
         if (chequeDate != null) 'cheque_date': _formatDate(chequeDate),
         if (bankName != null) 'bank_name': bankName,
+        if (bills != null && bills.isNotEmpty) 'bills': bills,
+        if (autoAllocate) 'auto_allocate': true,
       },
     );
     return Payment.fromJson(response.data!);
@@ -65,4 +69,22 @@ class PaymentRepository {
 
   String _formatDate(DateTime date) =>
       '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+  Future<Payment> approve(String paymentId) async {
+    final response = await _apiClient.post<Map<String, dynamic>>('/payments/$paymentId/approve');
+    return Payment.fromJson(response.data!);
+  }
+
+  Future<Payment> reject(String paymentId, {String? note}) async {
+    final response = await _apiClient.post<Map<String, dynamic>>(
+      '/payments/$paymentId/reject',
+      data: {if (note != null && note.isNotEmpty) 'note': note},
+    );
+    return Payment.fromJson(response.data!);
+  }
+
+  Future<int> pendingApprovalCount() async {
+    final response = await _apiClient.get<Map<String, dynamic>>('/payments/pending-approval/count');
+    return (response.data!['count'] as num).toInt();
+  }
 }

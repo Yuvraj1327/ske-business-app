@@ -15,6 +15,8 @@ class DashboardRepository {
       DashboardDateRange.today => 'today',
       DashboardDateRange.week => 'week',
       DashboardDateRange.month => 'month',
+      DashboardDateRange.lastMonth => 'lastm',
+      DashboardDateRange.all => 'all',
       DashboardDateRange.custom => 'custom',
     };
 

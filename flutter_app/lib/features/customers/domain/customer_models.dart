@@ -15,6 +15,15 @@ class Customer extends Equatable {
   final bool isActive;
   final DateTime createdAt;
 
+  // Customer master fields (migration 012) + live balance.
+  final String? route;
+  final String? category;
+  final double creditLimit;
+  final bool isCredit;
+  final double openingBalance;
+  final double? outstanding;
+  final bool overCreditLimit;
+
   const Customer({
     required this.id,
     required this.name,
@@ -26,6 +35,13 @@ class Customer extends Equatable {
     this.assignedSalesmanId,
     required this.isActive,
     required this.createdAt,
+    this.route,
+    this.category,
+    this.creditLimit = 0,
+    this.isCredit = true,
+    this.openingBalance = 0,
+    this.outstanding,
+    this.overCreditLimit = false,
   });
 
   factory Customer.fromJson(Map<String, dynamic> json) {
@@ -40,12 +56,21 @@ class Customer extends Equatable {
       assignedSalesmanId: json['assigned_salesman_id'] as String?,
       isActive: json['is_active'] as bool,
       createdAt: DateTime.parse(json['created_at'] as String),
+      route: json['route'] as String?,
+      category: json['category'] as String?,
+      creditLimit: double.tryParse('${json['credit_limit'] ?? 0}') ?? 0,
+      isCredit: json['is_credit'] as bool? ?? true,
+      openingBalance: double.tryParse('${json['opening_balance'] ?? 0}') ?? 0,
+      outstanding: json['outstanding'] == null ? null : double.tryParse('${json['outstanding']}'),
+      overCreditLimit: json['over_credit_limit'] as bool? ?? false,
     );
   }
 
   @override
-  List<Object?> get props =>
-      [id, name, phone, email, address, gstNumber, externalCode, assignedSalesmanId, isActive, createdAt];
+  List<Object?> get props => [
+        id, name, phone, email, address, gstNumber, externalCode, assignedSalesmanId, isActive, createdAt,
+        route, category, creditLimit, isCredit, openingBalance, outstanding, overCreditLimit,
+      ];
 }
 
 class CustomerOutstanding extends Equatable {

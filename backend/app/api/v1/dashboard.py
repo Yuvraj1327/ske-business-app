@@ -14,11 +14,11 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 @router.get("/summary", response_model=DashboardSummaryResponse)
 async def get_dashboard_summary(
-    range: str = Query(default="today", description="today | week | month | custom"),
+    range: str = Query(default="today", description="today | week | month | lastm | all | custom"),
     date_from: date | None = Query(default=None, alias="from"),
     date_to: date | None = Query(default=None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    _: CurrentUser = Depends(require_permission("dashboard.view")),
+    current_user: CurrentUser = Depends(require_permission("dashboard.view")),
 ) -> DashboardSummaryResponse:
     service = DashboardService(db)
-    return await service.get_summary(range, date_from, date_to)
+    return await service.get_summary(range, date_from, date_to, current_user)

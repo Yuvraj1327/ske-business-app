@@ -27,6 +27,7 @@ class ImportMutationController extends AsyncNotifier<void> {
     required List<int> fileBytes,
     required String fileName,
     String? deliveryAgentId,
+    bool dispatchNow = true,
   }) async {
     state = const AsyncLoading();
     try {
@@ -35,6 +36,7 @@ class ImportMutationController extends AsyncNotifier<void> {
             fileBytes: fileBytes,
             fileName: fileName,
             deliveryAgentId: deliveryAgentId,
+            dispatchNow: dispatchNow,
           );
       ref.invalidate(importJobsListProvider);
       state = const AsyncData(null);

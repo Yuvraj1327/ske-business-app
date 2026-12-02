@@ -35,7 +35,7 @@ async def update_role_permissions(
     role_id: uuid.UUID,
     payload: RolePermissionsUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    _: CurrentUser = Depends(require_permission("roles.manage")),
+    current_user: CurrentUser = Depends(require_permission("roles.manage")),
 ) -> RoleResponse:
     service = RoleService(db)
-    return await service.update_role_permissions(role_id, payload.permission_ids)
+    return await service.update_role_permissions(role_id, payload.permission_ids, current_user)
