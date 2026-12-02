@@ -1,0 +1,151 @@
+rules_version = '2';
+
+// SKE Ledger: who may read and write what.
+// Paste this whole file in Firebase console > Firestore Database > Rules > Publish.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- who is asking -------------------------------------------------
+    function signedIn() { return request.auth != null; }
+    function profilePath() { return /databases/$(database)/documents/profiles/$(request.auth.uid); }
+    function hasProfile() { return signedIn() && exists(profilePath()); }
+    function prof() { return get(profilePath()).data; }
+    function role() {
+      return (hasProfile() && prof().get('active', true) != false) ? prof().role : 'none';
+    }
+    function link() { return prof().get('linkedId', ''); }
+    function staff()    { return role() in ['admin', 'manager']; }
+    function admin()    { return role() == 'admin'; }
+    function member()   { return role() in ['admin', 'manager', 'salesman', 'delivery']; }
+    function salesman() { return role() == 'salesman' && link() != ''; }
+    function agent()    { return role() == 'delivery' && link() != ''; }
+
+    // ---- people --------------------------------------------------------
+    // Everyone can read their own profile. The admin reads and manages all.
+    // A new person can only create their own profile as "pending". The very first
+    // person to sign in becomes admin (once): they create the "bootstrap" marker and
+    // their admin profile in the same save, and nobody can repeat that afterwards.
+    match /profiles/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || admin());
+      allow list: if admin();
+      allow create: if signedIn() && request.auth.uid == uid && (
+        (request.resource.data.role == 'pending'
+          && request.resource.data.keys().hasOnly(['email', 'name', 'role', 'active']))
+        ||
+        (request.resource.data.role == 'admin'
+          && !exists(/databases/$(database)/documents/settings/bootstrap)
+          && getAfter(/databases/$(database)/documents/settings/bootstrap).data.adminUid == request.auth.uid)
+      );
+      allow update, delete: if admin();
+    }
+
+    match /settings/bootstrap {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['adminUid'])
+        && request.resource.data.adminUid == request.auth.uid
+        && getAfter(profilePath()).data.role == 'admin';
+      allow update, delete: if false;
+    }
+
+    // ---- shared settings -----------------------------------------------
+    match /settings/main { allow read: if member(); allow write: if staff(); }
+    match /settings/bank { allow read, write: if staff(); }
+
+    // ---- invoice number blocks (each phone reserves 30 numbers) ---------
+    match /counters/inv {
+      allow read: if member();
+      allow create: if member()
+        && request.resource.data.keys().hasOnly(['value'])
+        && request.resource.data.value == 1031;
+      allow update: if member()
+        && request.resource.data.keys().hasOnly(['value'])
+        && request.resource.data.value is number
+        && request.resource.data.value > resource.data.value
+        && request.resource.data.value <= resource.data.value + 30;
+    }
+
+    // ---- business data -------------------------------------------------
+    // Customers: staff all. A salesman reads their own customers. Delivery agents read
+    // customers (to show names and areas on their picklists).
+    match /customers/{id} {
+      allow read: if staff()
+        || (salesman() && resource.data.salesmanId == link())
+        || role() == 'delivery';
+      allow write: if staff();
+    }
+
+    // Sales and payments carry "ownerId" = the customer's salesman, so a salesman's
+    // phone can ask for only its own. A salesman may add records for their own customers.
+    match /sales/{id} {
+      allow read: if staff() || (salesman() && resource.data.ownerId == link());
+      allow create: if staff() || (salesman()
+        && request.resource.data.ownerId == link()
+        && request.resource.data.salesmanId == link());
+      allow update, delete: if staff();
+    }
+    match /payments/{id} {
+      allow read: if staff() || (salesman() && resource.data.ownerId == link());
+      // A salesman's collection always starts as pending; a manager or admin approves it.
+      allow create: if staff() || (salesman() && request.resource.data.ownerId == link()
+        && request.resource.data.st == 'pending');
+      allow update, delete: if staff();
+    }
+
+    // Staff salaries and monthly fixed costs: admin and manager only.
+    match /employees/{id} { allow read, write: if staff(); }
+    match /recurring/{id} { allow read, write: if staff(); }
+
+    // Delivery agent live location: staff all; an agent writes only their own document.
+    match /agent_loc/{id} {
+      allow read: if staff() || (agent() && resource.data.agentId == link());
+      allow create, update: if staff() || (agent()
+        && id == link()
+        && request.resource.data.agentId == link());
+      allow delete: if staff();
+    }
+
+    // Cash counts (denomination counts): admin and manager only.
+    match /cash_counts/{id} { allow read, write: if staff(); }
+
+    // Staff advances: admin and manager only.
+    match /staff_advances/{id} { allow read, write: if staff(); }
+
+    // Attendance and salary runs: admin and manager only.
+    match /attendance/{id} { allow read, write: if staff(); }
+    match /payruns/{id} { allow read, write: if staff(); }
+
+    // Purchase ledger: admin and manager only.
+    match /suppliers/{id} { allow read, write: if staff(); }
+    match /purchases/{id} { allow read, write: if staff(); }
+    match /supplier_payments/{id} { allow read, write: if staff(); }
+
+    // Activity log: everyone signed in can add entries about their own actions; only the admin reads them; nobody edits or deletes.
+    match /audit/{id} {
+      allow read: if admin();
+      allow create: if member() && request.resource.data.byId == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /expenses/{id} { allow read, write: if staff(); }
+    match /imports/{id}  { allow read, write: if staff(); }
+
+    // Picklists: staff all. A delivery agent reads and updates only their own.
+    match /picklists/{id} {
+      allow read: if staff() || (agent() && resource.data.agentId == link());
+      allow create, delete: if staff();
+      allow update: if staff() || (agent()
+        && resource.data.agentId == link()
+        && request.resource.data.agentId == link());
+    }
+
+    match /agent_ledger/{id} {
+      allow read: if staff() || (agent() && resource.data.agentId == link());
+      allow write: if staff();
+    }
+
+    // Names of salesmen and delivery agents: any signed-in member reads, staff change.
+    match /salesmen/{id} { allow read: if member(); allow write: if staff(); }
+    match /agents/{id}   { allow read: if member(); allow write: if staff(); }
+  }
+}
